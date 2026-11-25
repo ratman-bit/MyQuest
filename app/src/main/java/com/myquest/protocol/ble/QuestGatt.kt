@@ -10,6 +10,7 @@ import android.content.Context
 import com.myquest.protocol.client.QuestDisconnectedException
 import com.myquest.protocol.client.QuestProtocolException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
@@ -123,15 +124,18 @@ class QuestGatt(
     private suspend fun readAll(timeoutMs: Long): ByteArray {
         val incoming = ByteArrayOutputStream()
         var expectedSequence = 0
+        val idleDeadline = System.nanoTime() + IDLE_BUDGET_NANOS
         while (true) {
             val value = awaitRead(timeoutMs)
-            if (value.size == 1 && value[0].toInt() == -1) {
-                throw QuestProtocolException("Headset reported a transport error")
-            }
-            if (expectedSequence == 0 && value.size == 4 &&
-                (value[0].toInt() and 0xff) == 0x2d && (value[1].toInt() and 0xff) == 0x2d
-            ) {
-                throw QuestProtocolException("Headset rejected the request")
+            val notReady = (value.size == 1 && (value[0].toInt() and 0xff) == 0xff) ||
+                (expectedSequence == 0 && value.size == 4 &&
+                    (value[0].toInt() and 0xff) == 0x2d && (value[1].toInt() and 0xff) == 0x2d)
+            if (notReady) {
+                if (System.nanoTime() > idleDeadline) {
+                    throw QuestProtocolException("Headset did not return a response in time")
+                }
+                delay(POLL_DELAY_MS)
+                continue
             }
             if (value.size < 3) throw QuestProtocolException("Malformed response chunk")
             val sequence = ((value[0].toInt() and 0x7f) shl 8) or (value[1].toInt() and 0xff)
@@ -179,5 +183,10 @@ class QuestGatt(
         connectDeferred?.completeExceptionally(cause)
         writeDeferred?.completeExceptionally(cause)
         readDeferred?.completeExceptionally(cause)
+    }
+
+    private companion object {
+        const val POLL_DELAY_MS = 15L
+        const val IDLE_BUDGET_NANOS = 30_000_000_000L
     }
 }

@@ -85,10 +85,7 @@ fun HeadsetsScreen(viewModel: MainViewModel) {
         }
 
         ExtendedFloatingActionButton(
-            onClick = {
-                viewModel.navigate(Screen.Scan)
-                viewModel.startScan()
-            },
+            onClick = { viewModel.navigate(Screen.Scan) },
             icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
             text = { Text("Scan") },
             modifier = Modifier

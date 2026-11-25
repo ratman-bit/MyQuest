@@ -129,11 +129,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         scanResults = emptyList()
         scanning = true
         scanJob = viewModelScope.launch {
-            val onlyQuests = scanOnlyQuests.value
-            val seen = linkedMapOf<String, DiscoveredHeadset>()
-            controller.scan(onlyQuests).collect { headset ->
-                seen[headset.address] = headset
-                scanResults = seen.values.sortedByDescending { it.rssi }
+            try {
+                val onlyQuests = scanOnlyQuests.value
+                val seen = linkedMapOf<String, DiscoveredHeadset>()
+                controller.scan(onlyQuests).collect { headset ->
+                    seen[headset.address] = headset
+                    scanResults = seen.values.sortedByDescending { it.rssi }
+                }
+            } catch (error: Throwable) {
+                snackbar = error.message ?: "Scan failed"
+                scanning = false
             }
         }
     }
