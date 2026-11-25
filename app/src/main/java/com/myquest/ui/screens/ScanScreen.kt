@@ -120,8 +120,8 @@ fun ScanScreen(viewModel: MainViewModel) {
                                     style = MaterialTheme.typography.titleMedium,
                                 )
                                 Text(
-                                    headset.address,
-                                    style = MaterialTheme.typography.bodySmall,
+                                    headset.serial?.let { "Serial $it" } ?: headset.address,
+                                    style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }

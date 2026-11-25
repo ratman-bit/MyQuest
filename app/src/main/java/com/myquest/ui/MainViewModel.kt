@@ -10,6 +10,7 @@ import com.myquest.data.db.PairedHeadset
 import com.myquest.protocol.ble.DiscoveredHeadset
 import com.myquest.protocol.client.QuestAuthenticationException
 import com.myquest.protocol.client.QuestClient
+import com.myquest.protocol.client.QuestRequestException
 import com.myquest.protocol.profile.QuestModel
 import com.myquest.protocol.proto.DevicePinStatusResponse
 import com.myquest.protocol.proto.DeviceStatusResponse
@@ -189,11 +190,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 refreshControls()
                 navigate(Screen.Device(address, name))
             } catch (error: Throwable) {
-                if (error is QuestAuthenticationException) {
-                    snackbar = "This headset needs a device key or PIN"
-                    if (currentScreen !is Screen.Credentials) navigate(Screen.Credentials(address, name))
+                val authFailure = error is QuestAuthenticationException ||
+                    (error is QuestRequestException && error.errorCode == 5)
+                snackbar = if (authFailure) {
+                    "Factory reset your headset"
                 } else {
-                    snackbar = error.message ?: "Connection failed"
+                    error.message ?: "Connection failed"
                 }
             } finally {
                 busy = false
