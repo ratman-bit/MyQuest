@@ -16,11 +16,13 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import com.myquest.ui.screens.CredentialsScreen
 import com.myquest.ui.screens.DeviceScreen
 import com.myquest.ui.screens.HeadsetsScreen
 import com.myquest.ui.screens.ScanScreen
 import com.myquest.ui.screens.SettingsScreen
 import com.myquest.ui.screens.SetupScreen
+import com.myquest.ui.screens.WifiScreen
 import com.myquest.ui.theme.MyQuestTheme
 
 @Composable
@@ -50,6 +52,8 @@ fun MyQuestApp(viewModel: MainViewModel) {
                         Screen.Scan -> ScanScreen(viewModel)
                         is Screen.Device -> DeviceScreen(viewModel, screen)
                         is Screen.Setup -> SetupScreen(viewModel, screen)
+                        is Screen.Credentials -> CredentialsScreen(viewModel, screen)
+                        is Screen.Wifi -> WifiScreen(viewModel, screen)
                         Screen.Settings -> SettingsScreen(viewModel)
                     }
                 }

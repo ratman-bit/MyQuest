@@ -76,6 +76,7 @@ fun HeadsetsScreen(viewModel: MainViewModel) {
                             model = runCatching { QuestModel.valueOf(headset.model) }.getOrDefault(QuestModel.Unknown),
                             firmwareLabel = headset.firmwareLabel,
                             onConnect = { viewModel.connect(headset.address, headset.name) },
+                            onCredentials = { viewModel.navigate(Screen.Credentials(headset.address, headset.name)) },
                             onForget = { viewModel.forget(headset.address) },
                         )
                     }
@@ -103,6 +104,7 @@ private fun SavedHeadsetCard(
     model: QuestModel,
     firmwareLabel: String?,
     onConnect: () -> Unit,
+    onCredentials: () -> Unit,
     onForget: () -> Unit,
 ) {
     ElevatedCard(
@@ -133,8 +135,11 @@ private fun SavedHeadsetCard(
                     )
                 }
             }
-            TextButton(onClick = onForget) { Text("Forget") }
-        }
+            Column(horizontalAlignment = Alignment.End) {
+                TextButton(onClick = onCredentials) { Text("Keys") }
+                TextButton(onClick = onForget) { Text("Forget") }
+            }
+}
     }
 }
 

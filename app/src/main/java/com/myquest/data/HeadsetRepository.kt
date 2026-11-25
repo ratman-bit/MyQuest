@@ -80,5 +80,39 @@ class HeadsetRepository(context: Context) {
         dao.upsert(existing.copy(devicePin = devicePin))
     }
 
+    suspend fun saveCredentials(
+        address: String,
+        name: String?,
+        model: QuestModel,
+        deviceKey: ByteArray?,
+        devicePin: String?,
+    ) {
+        val existing = dao.findByAddress(address)
+        val now = System.currentTimeMillis()
+        val keyHex = deviceKey?.let { Hex.encode(it) }
+            ?: existing?.deviceKeyHex
+            ?: Hex.encode(generateDeviceKey())
+        val base = existing ?: PairedHeadset(
+            address = address,
+            name = name,
+            model = model.name,
+            serial = null,
+            deviceKeyHex = keyHex,
+            certificateHashHex = null,
+            devicePin = devicePin,
+            firmwareLabel = null,
+            lastConnectedEpochMs = now,
+            createdEpochMs = now,
+        )
+        dao.upsert(
+            base.copy(
+                name = name ?: base.name,
+                model = if (model != QuestModel.Unknown) model.name else base.model,
+                deviceKeyHex = keyHex,
+                devicePin = devicePin ?: base.devicePin,
+            ),
+        )
+    }
+
     suspend fun forget(address: String) = dao.deleteByAddress(address)
 }

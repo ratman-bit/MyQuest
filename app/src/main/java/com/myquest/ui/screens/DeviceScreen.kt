@@ -23,8 +23,11 @@ import androidx.compose.material.icons.rounded.Adb
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Cable
 import androidx.compose.material.icons.rounded.DeveloperMode
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Usb
+import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Button
@@ -33,10 +36,16 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
@@ -53,6 +62,9 @@ import com.myquest.ui.components.SwitchRow
 fun DeviceScreen(viewModel: MainViewModel, screen: Screen.Device) {
     val status = viewModel.deviceStatus
     val controls = viewModel.controls
+    var showPinDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(screen.address) { viewModel.refreshPinStatus() }
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -152,6 +164,28 @@ fun DeviceScreen(viewModel: MainViewModel, screen: Screen.Device) {
             }
 
             SectionCard {
+                Text("Network & security", style = MaterialTheme.typography.titleLarge)
+                OutlinedButton(
+                    onClick = { viewModel.navigate(Screen.Wifi(screen.address, screen.name)) },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(Icons.Rounded.Wifi, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Wi-Fi")
+                }
+                OutlinedButton(onClick = { showPinDialog = true }, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Rounded.Lock, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (viewModel.devicePinStatus?.pinSet == true) "Change device PIN" else "Set device PIN")
+                }
+                if (viewModel.devicePinStatus?.pinSet == true) {
+                    OutlinedButton(onClick = { viewModel.removeDevicePin() }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Remove device PIN")
+                    }
+                }
+            }
+
+            SectionCard {
                 Text("Device", style = MaterialTheme.typography.titleLarge)
                 OutlinedButton(onClick = { viewModel.refreshControls() }, modifier = Modifier.fillMaxWidth()) {
                     Text("Refresh status")
@@ -166,6 +200,47 @@ fun DeviceScreen(viewModel: MainViewModel, screen: Screen.Device) {
             }
         }
     }
+
+    if (showPinDialog) {
+        PinDialog(
+            pinSet = viewModel.devicePinStatus?.pinSet == true,
+            onConfirm = { newPin, oldPin ->
+                viewModel.setDevicePin(newPin, oldPin)
+                showPinDialog = false
+            },
+            onDismiss = { showPinDialog = false },
+        )
+    }
+}
+
+@Composable
+private fun PinDialog(pinSet: Boolean, onConfirm: (String, String) -> Unit, onDismiss: () -> Unit) {
+    var newPin by remember { mutableStateOf("") }
+    var oldPin by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (pinSet) "Change device PIN" else "Set device PIN") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (pinSet) {
+                    OutlinedTextField(
+                        value = oldPin,
+                        onValueChange = { oldPin = it },
+                        label = { Text("Current PIN") },
+                        singleLine = true,
+                    )
+                }
+                OutlinedTextField(
+                    value = newPin,
+                    onValueChange = { newPin = it },
+                    label = { Text("New PIN") },
+                    singleLine = true,
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = { onConfirm(newPin, oldPin) }) { Text("Save") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }
 
 @Composable

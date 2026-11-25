@@ -8,14 +8,18 @@ import com.myquest.data.adb.AdbConnectInstructions
 import com.myquest.data.adb.AdbPairingInstructions
 import com.myquest.data.db.PairedHeadset
 import com.myquest.protocol.ble.DiscoveredHeadset
-import com.myquest.protocol.client.ConnectionState
+import com.myquest.protocol.client.QuestAuthenticationException
 import com.myquest.protocol.client.QuestClient
 import com.myquest.protocol.profile.QuestModel
+import com.myquest.protocol.proto.DevicePinStatusResponse
 import com.myquest.protocol.proto.DeviceStatusResponse
 import com.myquest.protocol.proto.WifiConnectionRequest
+import com.myquest.protocol.proto.WifiNetworkMessage
+import com.myquest.protocol.proto.WifiStatusResponse
 import com.myquest.protocol.setup.SetupEvent
 import com.myquest.protocol.setup.SetupMode
 import com.myquest.protocol.setup.SetupOptions
+import com.myquest.util.Hex
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -29,6 +33,8 @@ sealed interface Screen {
     data object Scan : Screen
     data class Device(val address: String, val name: String?) : Screen
     data class Setup(val address: String, val name: String?, val mode: SetupMode) : Screen
+    data class Credentials(val address: String, val name: String?) : Screen
+    data class Wifi(val address: String, val name: String?) : Screen
     data object Settings : Screen
 }
 
@@ -84,6 +90,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     var setupFinished by mutableStateOf<Boolean?>(null)
         private set
 
+    var connectedAddress by mutableStateOf<String?>(null)
+        private set
+    var wifiStatus by mutableStateOf<WifiStatusResponse?>(null)
+        private set
+    var wifiNetworks by mutableStateOf<List<WifiNetworkMessage>>(emptyList())
+        private set
+    var wifiBusy by mutableStateOf(false)
+        private set
+    var devicePinStatus by mutableStateOf<DevicePinStatusResponse?>(null)
+        private set
+
     private var scanJob: Job? = null
 
     fun navigate(screen: Screen) {
@@ -127,25 +144,72 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         scanning = false
     }
 
-    fun connect(address: String, name: String?) {
+    fun connect(address: String, name: String?) = doConnect(address, name, null, null)
+
+    fun connectWithCredentials(address: String, name: String?, deviceKeyHex: String, pin: String) {
+        val trimmedKey = deviceKeyHex.trim()
+        val key = if (trimmedKey.isBlank()) {
+            null
+        } else {
+            val decoded = Hex.decodeOrNull(trimmedKey)
+            if (decoded == null || decoded.size != 32) {
+                snackbar = "Device key must be 64 hex characters"
+                return
+            }
+            decoded
+        }
+        val devicePin = pin.trim().ifBlank { null }
+        viewModelScope.launch {
+            controller.repository.saveCredentials(address, name, model, key, devicePin)
+            doConnect(address, name, key, devicePin)
+        }
+    }
+
+    private fun doConnect(address: String, name: String?, deviceKey: ByteArray?, pin: String?) {
         if (busy) return
         busy = true
         stopScan()
         viewModelScope.launch {
             try {
-                controller.connect(address, name)
+                controller.connect(address, name, deviceKey, pin)
+                connectedAddress = address
                 model = controller.profile?.model ?: QuestModel.Unknown
                 firmwareLabel = controller.profile?.version?.label
                 deviceStatus = controller.deviceStatus
                 adbPairing = null
                 adbConnect = null
+                wifiStatus = null
+                wifiNetworks = emptyList()
+                devicePinStatus = null
                 refreshControls()
                 navigate(Screen.Device(address, name))
             } catch (error: Throwable) {
-                snackbar = error.message ?: "Connection failed"
+                if (error is QuestAuthenticationException) {
+                    snackbar = "This headset needs a device key or PIN"
+                    if (currentScreen !is Screen.Credentials) navigate(Screen.Credentials(address, name))
+                } else {
+                    snackbar = error.message ?: "Connection failed"
+                }
             } finally {
                 busy = false
             }
+        }
+    }
+
+    suspend fun storedHeadset(address: String): PairedHeadset? = controller.repository.find(address)
+
+    fun generateDeviceKeyHex(): String = Hex.encode(controller.repository.generateDeviceKey())
+
+    fun saveCredentials(address: String, name: String?, deviceKeyHex: String, pin: String) {
+        val trimmedKey = deviceKeyHex.trim()
+        val key = if (trimmedKey.isBlank()) null else Hex.decodeOrNull(trimmedKey)
+        if (trimmedKey.isNotBlank() && (key == null || key.size != 32)) {
+            snackbar = "Device key must be 64 hex characters"
+            return
+        }
+        viewModelScope.launch {
+            controller.repository.saveCredentials(address, name, model, key, pin.trim().ifBlank { null })
+            snackbar = "Credentials saved"
         }
     }
 
@@ -210,7 +274,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun reboot() = withClient {
-        it.reboot(controller.repository.devicePinFor(it.deviceAddressSafe()))
+        val pin = connectedAddress?.let { address -> controller.repository.devicePinFor(address) }
+        it.reboot(pin)
         snackbar = "Reboot command sent"
     }
 
@@ -262,19 +327,84 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
+    fun refreshWifi() {
+        val client = controller.client ?: return
+        wifiBusy = true
+        viewModelScope.launch {
+            wifiStatus = runCatching { client.wifiStatus() }.getOrNull()
+            wifiBusy = false
+        }
+    }
+
+    fun scanWifi() {
+        val client = controller.client ?: return
+        wifiBusy = true
+        viewModelScope.launch {
+            try {
+                wifiNetworks = client.wifiScan().networks
+            } catch (error: Throwable) {
+                snackbar = error.message ?: "Wi-Fi scan failed"
+            } finally {
+                wifiBusy = false
+            }
+        }
+    }
+
     fun connectWifi(ssid: String, password: String?) = withClient {
         it.wifiConnect(WifiConnectionRequest(ssid = ssid, password = password?.takeIf { p -> p.isNotBlank() }))
-        snackbar = "Wi-Fi request sent"
+        snackbar = "Connecting to $ssid"
+        wifiStatus = runCatching { it.wifiStatus() }.getOrNull()
+    }
+
+    fun connectStoredWifi(ssid: String) = withClient {
+        it.wifiConnectStored(ssid)
+        snackbar = "Connecting to $ssid"
+    }
+
+    fun forgetWifi(network: WifiNetworkMessage) = withClient {
+        it.wifiForget(network)
+        snackbar = "Network forgotten"
+        wifiStatus = runCatching { it.wifiStatus() }.getOrNull()
+    }
+
+    fun setWifiEnabled(enabled: Boolean) = withClient {
+        if (enabled) it.wifiEnable() else it.wifiDisable()
+        wifiStatus = runCatching { it.wifiStatus() }.getOrNull()
+    }
+
+    fun refreshPinStatus() {
+        val client = controller.client ?: return
+        viewModelScope.launch {
+            devicePinStatus = runCatching { client.devicePinStatus() }.getOrNull()
+        }
+    }
+
+    fun setDevicePin(newPin: String, oldPin: String) = withClient {
+        it.setDevicePin(newPin.ifBlank { null }, oldPin.ifBlank { null })
+        connectedAddress?.let { address -> controller.repository.updateDevicePin(address, newPin.ifBlank { null }) }
+        devicePinStatus = runCatching { it.devicePinStatus() }.getOrNull()
+        snackbar = "Device PIN updated"
+    }
+
+    fun removeDevicePin() = withClient {
+        it.removeDevicePin()
+        connectedAddress?.let { address -> controller.repository.updateDevicePin(address, null) }
+        devicePinStatus = runCatching { it.devicePinStatus() }.getOrNull()
+        snackbar = "Device PIN removed"
     }
 
     fun disconnect() {
         controller.disconnect()
+        connectedAddress = null
         model = QuestModel.Unknown
         firmwareLabel = null
         deviceStatus = null
         controls = DeviceControls()
         adbPairing = null
         adbConnect = null
+        wifiStatus = null
+        wifiNetworks = emptyList()
+        devicePinStatus = null
         setupEvents = emptyList()
         setupFinished = null
         setupRunning = false
@@ -292,10 +422,5 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setDynamicColor(value: Boolean) {
         viewModelScope.launch { controller.settings.setDynamicColor(value) }
-    }
-
-    private fun QuestClient.deviceAddressSafe(): String {
-        val state = connectionState.value
-        return if (state is ConnectionState.Connected) state.address else ""
     }
 }
