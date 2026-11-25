@@ -35,3 +35,15 @@ The debug APK is written to `app/build/outputs/apk/debug/`.
 ## Status
 
 Pre-release. Distributed as an APK only.
+
+## Author
+
+Made by [ratman-bit](https://github.com/ratman-bit).
+
+## License
+
+MyQuest is released under a custom source-available license — see
+[LICENSE](LICENSE). You are free to use and fork it. If you publish a fork
+(for example, sharing your modified version on a Discord server), you must
+credit the author and link back to https://github.com/ratman-bit. Casually
+sharing the app with friends needs no attribution.

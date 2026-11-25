@@ -1,0 +1,48 @@
+MyQuest License
+Copyright (c) 2026 ratman-bit (https://github.com/ratman-bit)
+
+This is a custom, source-available license. Please read it before using,
+modifying, or sharing this software.
+
+1. Definitions
+   - "The Software" means MyQuest and its source code in this repository.
+   - "The Author" means ratman-bit (https://github.com/ratman-bit).
+   - "Fork" means a copy of the Software that you modify, build upon, or
+     maintain as your own version.
+   - "Publish" means to post, upload, link, advertise, or otherwise make
+     available to a group, community, or the public, including on a Discord
+     server, forum, website, social media, or app store.
+
+2. Permission
+   You are free to use, copy, modify, and fork the Software for any purpose,
+   personal or commercial, at no cost.
+
+3. Attribution when publishing a fork
+   If you Publish a Fork (for example, by sharing your modified version on a
+   Discord server or in any other community or public channel), you must
+   clearly credit the Author and include a link to the Author's GitHub
+   profile:
+
+       https://github.com/ratman-bit
+
+   The credit must be visible wherever you Publish the Fork, such as in the
+   message, post, or description used to share it, and in the fork's README
+   if it has one.
+
+4. Casual sharing
+   You do not need to add attribution to simply pass along the Software to
+   friends or acquaintances (for example, sending someone the APK or a link).
+   The attribution requirement in Section 3 applies only to anyone who
+   Publishes a Fork, not to ordinary people sharing the Software as it is.
+
+5. No misrepresentation
+   You may not claim that you created the original Software, and you may not
+   remove this license or the Author's copyright notice from the source.
+
+6. No warranty
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT. IN NO EVENT SHALL
+   THE AUTHOR BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY, WHETHER IN
+   AN ACTION OF CONTRACT, TORT, OR OTHERWISE, ARISING FROM, OUT OF, OR IN
+   CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
