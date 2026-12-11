@@ -71,7 +71,7 @@ fun CredentialsScreen(viewModel: MainViewModel, screen: Screen.Credentials) {
             SectionCard {
                 Text("Device key", style = MaterialTheme.typography.titleLarge)
                 Text(
-                    "The 32-byte secret used to authenticate with this headset. Paste a key you extracted, or generate one to write during setup.",
+                    "The secret this phone uses to prove itself to the headset. MyQuest creates one automatically during setup; change it only to use a key from another device. Keep it safe: without it the headset has to be factory reset to pair again.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -90,16 +90,16 @@ fun CredentialsScreen(viewModel: MainViewModel, screen: Screen.Credentials) {
             }
 
             SectionCard {
-                Text("Device PIN", style = MaterialTheme.typography.titleLarge)
+                Text("Headset PIN", style = MaterialTheme.typography.titleLarge)
                 Text(
-                    "Required only if this headset was locked with a PIN.",
+                    "Only needed when the headset is locked with a PIN.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 OutlinedTextField(
                     value = pin,
                     onValueChange = { pin = it },
-                    label = { Text("Device PIN (optional)") },
+                    label = { Text("Headset PIN (optional)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )

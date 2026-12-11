@@ -169,47 +169,12 @@ data class SetSafetyWarningRequest(val enabled: Boolean) {
     fun encode(): ByteArray = encodeMessage { bool(1, enabled) }
 }
 
-data class RetailNuxConfigurationRequest(
-    val email: String? = null,
-    val password: String? = null,
-    val disableGuardian: Boolean? = null,
-    val doNotDisturb: Boolean? = null,
-    val configurationType: Int? = null,
-) {
-    fun encode(): ByteArray = encodeMessage {
-        string(1, email)
-        string(2, password)
-        bool(3, disableGuardian)
-        bool(5, doNotDisturb)
-        int32(6, configurationType)
-    }
-}
-
-data class SetExperimentGroupRequest(val experimentGroupName: String?) {
-    fun encode(): ByteArray = encodeMessage { string(1, experimentGroupName) }
-}
-
 data class SetDeveloperModeRequest(val mode: Int) {
     fun encode(): ByteArray = encodeMessage { uint32(1, mode) }
 }
 
 data class SetBoolRequest(val enabled: Boolean) {
     fun encode(): ByteArray = encodeMessage { bool(1, enabled) }
-}
-
-data class SetDeviceNameRequest(val deviceName: String) {
-    fun encode(): ByteArray = encodeMessage { string(1, deviceName) }
-}
-
-data class SetSystemTimeRequest(val timeMillis: Long, val timeZoneId: String? = null) {
-    fun encode(): ByteArray = encodeMessage {
-        uint64(1, timeMillis)
-        string(2, timeZoneId)
-    }
-}
-
-data class ManagedModeLevelRequest(val level: Int) {
-    fun encode(): ByteArray = encodeMessage { uint32(1, level) }
 }
 
 data class DevicePinRequest(val newPin: String? = null, val oldPin: String? = null, val method: Int? = null) {
@@ -275,8 +240,4 @@ data class WifiNetworkMessage(
 
 data class ForgetWifiRequest(val network: WifiNetworkMessage) {
     fun encode(): ByteArray = encodeMessage { message(1, network.encode()) }
-}
-
-data class ControllerStatusRequest(val timeoutMillis: Int? = null) {
-    fun encode(): ByteArray = encodeMessage { int32(1, timeoutMillis) }
 }

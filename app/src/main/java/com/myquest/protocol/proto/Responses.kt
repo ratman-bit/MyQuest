@@ -78,35 +78,6 @@ data class AdbPairingInfoResponse(
     }
 }
 
-data class AdbStatusResponse(
-    val running: Boolean?,
-    val hostname: String?,
-    val ipAddress: String?,
-    val port: String?,
-    val uri: String?,
-) {
-    companion object {
-        fun decode(data: ByteArray): AdbStatusResponse {
-            var running: Boolean? = null
-            var hostname: String? = null
-            var ipAddress: String? = null
-            var port: String? = null
-            var uri: String? = null
-            decodeFields(data) { field, _, reader ->
-                when (field) {
-                    1 -> { running = reader.readBool(); true }
-                    2 -> { hostname = reader.readString(); true }
-                    3 -> { ipAddress = reader.readString(); true }
-                    4 -> { port = reader.readString(); true }
-                    5 -> { uri = reader.readString(); true }
-                    else -> false
-                }
-            }
-            return AdbStatusResponse(running, hostname, ipAddress, port, uri)
-        }
-    }
-}
-
 data class DevicePinStatusResponse(
     val pinSet: Boolean?,
     val deviceLocked: Boolean?,
@@ -126,90 +97,6 @@ data class DevicePinStatusResponse(
                 }
             }
             return DevicePinStatusResponse(pinSet, deviceLocked, method)
-        }
-    }
-}
-
-data class BatteryStatusResponse(
-    val chargerPlugged: Boolean?,
-    val batteryLevel: Long?,
-    val combinedBatteryLevel: Long?,
-    val chargingStatus: Int?,
-) {
-    companion object {
-        fun decode(data: ByteArray): BatteryStatusResponse {
-            var chargerPlugged: Boolean? = null
-            var batteryLevel: Long? = null
-            var combinedBatteryLevel: Long? = null
-            var chargingStatus: Int? = null
-            decodeFields(data) { field, _, reader ->
-                when (field) {
-                    1 -> { chargerPlugged = reader.readBool(); true }
-                    2 -> { batteryLevel = reader.readUInt64(); true }
-                    3 -> { combinedBatteryLevel = reader.readUInt64(); true }
-                    4 -> { chargingStatus = reader.readInt32(); true }
-                    else -> false
-                }
-            }
-            return BatteryStatusResponse(chargerPlugged, batteryLevel, combinedBatteryLevel, chargingStatus)
-        }
-    }
-}
-
-data class FeatureAvailabilityResponse(
-    val chromecastAvailable: Boolean?,
-    val multiUserAvailable: Boolean?,
-    val manualOtaVersion: Int?,
-    val chromecastNativeReceiverAvailable: Boolean?,
-    val tourGuideV2Available: Boolean?,
-) {
-    companion object {
-        fun decode(data: ByteArray): FeatureAvailabilityResponse {
-            var chromecast: Boolean? = null
-            var multiUser: Boolean? = null
-            var manualOta: Int? = null
-            var chromecastNative: Boolean? = null
-            var tourGuide: Boolean? = null
-            decodeFields(data) { field, _, reader ->
-                when (field) {
-                    1 -> { chromecast = reader.readBool(); true }
-                    11 -> { multiUser = reader.readBool(); true }
-                    12 -> { manualOta = reader.readInt32(); true }
-                    13 -> { chromecastNative = reader.readBool(); true }
-                    14 -> { tourGuide = reader.readBool(); true }
-                    else -> false
-                }
-            }
-            return FeatureAvailabilityResponse(chromecast, multiUser, manualOta, chromecastNative, tourGuide)
-        }
-    }
-}
-
-data class OtaStatusResponse(
-    val status: Int?,
-    val updatePercent: Int?,
-    val errorCode: Int?,
-    val internalErrorCode: Int?,
-    val errorMessage: String?,
-) {
-    companion object {
-        fun decode(data: ByteArray): OtaStatusResponse {
-            var status: Int? = null
-            var updatePercent: Int? = null
-            var errorCode: Int? = null
-            var internalErrorCode: Int? = null
-            var errorMessage: String? = null
-            decodeFields(data) { field, _, reader ->
-                when (field) {
-                    1 -> { status = reader.readInt32(); true }
-                    2 -> { updatePercent = reader.readUInt32(); true }
-                    3 -> { errorCode = reader.readInt32(); true }
-                    4 -> { internalErrorCode = reader.readInt32(); true }
-                    5 -> { errorMessage = reader.readString(); true }
-                    else -> false
-                }
-            }
-            return OtaStatusResponse(status, updatePercent, errorCode, internalErrorCode, errorMessage)
         }
     }
 }

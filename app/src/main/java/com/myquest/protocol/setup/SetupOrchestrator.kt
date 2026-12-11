@@ -1,57 +1,68 @@
 package com.myquest.protocol.setup
 
-import com.myquest.protocol.client.QuestClient
 import com.myquest.protocol.client.QuestProtocolException
 import com.myquest.protocol.client.QuestRequestException
-import com.myquest.protocol.client.QuestSessionLostException
-import com.myquest.protocol.profile.FirmwareProfile
 import com.myquest.protocol.proto.CombinedAccessTokenRequest
 import com.myquest.protocol.proto.DeviceStatusResponse
+import com.myquest.util.DebugLog
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.flow
 
-class SetupOrchestrator {
+class SetupOrchestrator(
+    private val clock: () -> Long = System::currentTimeMillis,
+) {
 
-    fun execute(client: QuestClient, profile: FirmwareProfile, options: SetupOptions): Flow<SetupEvent> = flow {
-        if (options.mode == SetupMode.Manual) {
-            emit(SetupEvent.Completed(true))
-            return@flow
-        }
-
+    fun execute(target: SetupTarget, options: SetupOptions): Flow<SetupEvent> = flow {
         val outcome = Outcome()
 
-        if (!client.handshake.authenticated && options.deviceKey != null) {
+        if (!target.authenticated && options.deviceKey != null) {
             step("claim_device", "Pairing with headset", outcome, required = true) {
-                client.claimDevice(options.deviceKey)
+                target.claimDevice(options.deviceKey)
             }
         }
-        if (!client.handshake.authenticated) {
-            emit(SetupEvent.StepFinished("claim_device", StepStatus.Failed, "Could not pair with the headset"))
+        if (!target.authenticated) {
+            if (outcome.success) {
+                emit(SetupEvent.StepStarted("claim_device", "Pairing with headset"))
+                emit(
+                    SetupEvent.StepFinished(
+                        "claim_device",
+                        StepStatus.Failed,
+                        "The headset did not accept this phone as its owner. Reconnect and try again.",
+                    ),
+                )
+            }
             emit(SetupEvent.Completed(false))
             return@flow
         }
 
         if (options.blockSystemUpdate) {
             step("block_update", "Blocking system update", outcome) {
-                client.setOtaUpdatesEnabled(false)
+                target.setOtaUpdatesEnabled(false)
             }
         }
 
-        val signedIn = account(client, profile, options, outcome)
+        val anonymous = options.mode == SetupMode.AnonymousAutomatic
+        var signedIn = false
+        step("account", if (anonymous) "Creating local account" else "Signing in", outcome, required = true) {
+            signIn(target, loginFor(options))
+            signedIn = true
+        }
 
-        if (options.acknowledgeSafetyWarning) {
-            step("safety_warning", "Acknowledging safety warning", outcome) {
-                client.setSafetyWarningAcknowledged(true)
-            }
+        step("safety_warning", "Acknowledging safety warning", outcome) {
+            target.setSafetyWarningAcknowledged(true)
         }
 
         var finalStatus: DeviceStatusResponse? = null
-        if (options.completeNux && signedIn && waitForWifi(client, outcome)) {
-            finalStatus = finishSetup(client, profile, options, outcome)
+        if (signedIn && waitForWifi(target, outcome)) {
+            finalStatus = finishSetup(target, options, outcome)
         }
-        emit(SetupEvent.Completed(outcome.success, summarize(finalStatus ?: readStatus(client))))
+        emit(SetupEvent.Completed(outcome.success, summarize(finalStatus ?: readStatus(target))))
+    }
+
+    suspend fun signInOnce(target: SetupTarget, options: SetupOptions) {
+        signIn(target, loginFor(options))
     }
 
     private class Login(
@@ -68,7 +79,7 @@ class SetupOrchestrator {
         val oculus = if (anonymous) options.anonymousToken else options.oculusAccessToken
         val userId = if (anonymous) options.anonymousUserId else options.oculusUserId
         if (meta.isNullOrBlank() || oculus.isNullOrBlank() || userId.isNullOrBlank()) {
-            throw QuestProtocolException("Meta token, Oculus token and Oculus user id are all required")
+            throw QuestProtocolException("The Meta token, the Oculus token and the Oculus user id are all required")
         }
         return Login(
             metaToken = meta,
@@ -79,61 +90,37 @@ class SetupOrchestrator {
         )
     }
 
-    suspend fun signInOnce(client: QuestClient, profile: FirmwareProfile, options: SetupOptions) {
-        signIn(client, profile, loginFor(options))
-    }
-
-    private suspend fun FlowCollector<SetupEvent>.account(
-        client: QuestClient,
-        profile: FirmwareProfile,
-        options: SetupOptions,
-        outcome: Outcome,
-    ): Boolean {
-        val anonymous = options.mode == SetupMode.AnonymousAutomatic
-        var done = false
-        step("account", if (anonymous) "Creating local account" else "Signing in", outcome, required = true) {
-            signIn(client, profile, loginFor(options))
-            done = true
+    private suspend fun signIn(target: SetupTarget, login: Login) {
+        try {
+            target.submitCombinedAccessToken(
+                CombinedAccessTokenRequest(
+                    metaAccessToken = login.metaToken,
+                    oculusAccessToken = login.oculusToken,
+                    oculusUserId = login.oculusUserId,
+                    metaUserId = login.metaUserId,
+                    createSalsaAccount = login.youthAccount,
+                    salsaStatus = login.youthAccount?.let { 0 },
+                ),
+            )
+            return
+        } catch (error: QuestRequestException) {
+            DebugLog.d { "combined sign-in rejected: code=${error.errorCode} ${error.details}" }
         }
-        return done
+        target.submitMetaAccessToken(login.metaToken, login.metaUserId)
+        target.submitOculusAccessToken(login.oculusToken, login.oculusUserId)
     }
 
-    private suspend fun signIn(client: QuestClient, profile: FirmwareProfile, login: Login) {
-        if (profile.capabilities.supportsCombinedAccessToken) {
-            try {
-                client.submitCombinedAccessToken(
-                    CombinedAccessTokenRequest(
-                        metaAccessToken = login.metaToken,
-                        oculusAccessToken = login.oculusToken,
-                        oculusUserId = login.oculusUserId,
-                        metaUserId = login.metaUserId,
-                        createSalsaAccount = login.youthAccount,
-                        salsaStatus = login.youthAccount?.let { 0 },
-                    ),
-                )
-                return
-            } catch (error: QuestRequestException) {
-                android.util.Log.d("MyQuestProto", "combined sign-in rejected: ${error.message}")
-            }
-        }
-        client.submitMetaAccessToken(login.metaToken, login.metaUserId)
-        client.submitOculusAccessToken(login.oculusToken, login.oculusUserId)
-    }
-
-    private suspend fun FlowCollector<SetupEvent>.waitForWifi(client: QuestClient, outcome: Outcome): Boolean {
+    private suspend fun FlowCollector<SetupEvent>.waitForWifi(target: SetupTarget, outcome: Outcome): Boolean {
         val id = "wifi"
         emit(SetupEvent.StepStarted(id, "Connecting headset to Wi-Fi"))
         var prompted = false
-        val deadline = System.currentTimeMillis() + WIFI_WAIT_MS
+        val deadline = clock() + WIFI_WAIT_MS
         while (true) {
             val status = try {
-                client.deviceStatus()
-            } catch (error: QuestSessionLostException) {
-                emit(SetupEvent.StepFinished(id, StepStatus.Failed, error.message))
-                throw error
+                target.deviceStatus()
             } catch (error: QuestProtocolException) {
                 outcome.success = false
-                emit(SetupEvent.StepFinished(id, StepStatus.Failed, "Lost contact with the headset"))
+                emit(SetupEvent.StepFinished(id, StepStatus.Failed, error.message))
                 return false
             }
             if (status.wifiConnected == true) {
@@ -144,7 +131,7 @@ class SetupOrchestrator {
                 prompted = true
                 emit(SetupEvent.StepProgress(id, "Pick a network in the Headset Wi-Fi card above. Setup continues once the headset is online."))
             }
-            if (System.currentTimeMillis() > deadline) {
+            if (clock() > deadline) {
                 outcome.success = false
                 emit(SetupEvent.StepFinished(id, StepStatus.Skipped, "The headset is still not on Wi-Fi. Connect it and run setup again."))
                 return false
@@ -154,23 +141,22 @@ class SetupOrchestrator {
     }
 
     private suspend fun FlowCollector<SetupEvent>.finishSetup(
-        client: QuestClient,
-        profile: FirmwareProfile,
+        target: SetupTarget,
         options: SetupOptions,
         outcome: Outcome,
     ): DeviceStatusResponse? {
         val refresh = options.mode == SetupMode.AnonymousAutomatic
-        var signedInAt = System.currentTimeMillis()
         val id = "finish"
         emit(SetupEvent.StepStarted(id, "Finishing setup"))
+        var signedInAt = clock()
         var confirmed = false
-        var skipSentAt = 0L
+        var skipSentAt: Long? = null
         var lastState: NuxState? = null
         var status: DeviceStatusResponse? = null
-        val startedAt = System.currentTimeMillis()
+        val startedAt = clock()
         val deadline = startedAt + FINISH_TIMEOUT_MS
 
-        suspend fun finish(result: StepStatus, detail: String): DeviceStatusResponse? {
+        suspend fun finish(result: StepStatus, detail: String?): DeviceStatusResponse? {
             if (result != StepStatus.Done) outcome.success = false
             emit(SetupEvent.StepFinished(id, result, detail))
             return status
@@ -178,12 +164,9 @@ class SetupOrchestrator {
 
         while (true) {
             status = try {
-                client.deviceStatus()
-            } catch (error: QuestSessionLostException) {
-                emit(SetupEvent.StepFinished(id, StepStatus.Failed, error.message))
-                throw error
+                target.deviceStatus()
             } catch (error: QuestProtocolException) {
-                return finish(StepStatus.Failed, "Lost contact with the headset. It may be restarting; reconnect and run setup again.")
+                return finish(StepStatus.Failed, error.message)
             }
             val state = NuxState.fromCode(status.nuxStatusCode)
             if (state != lastState) {
@@ -193,16 +176,16 @@ class SetupOrchestrator {
             val online = status.wifiConnected == true
 
             val postUpdate = state == NuxState.WaitingForApps || state == NuxState.NotifyEndpoint
-            if (refresh && online && postUpdate && System.currentTimeMillis() - signedInAt > RESIGN_MS) {
-                signedInAt = System.currentTimeMillis()
-                quietly { signIn(client, profile, loginFor(options)) }
+            if (refresh && online && postUpdate && clock() - signedInAt > RESIGN_MS) {
+                signedInAt = clock()
+                quietly { signIn(target, loginFor(options)) }
             }
 
             when (state) {
-                NuxState.Complete -> return finish(StepStatus.Done, "Headset reports setup complete")
+                NuxState.Complete -> return finish(StepStatus.Done, "The headset reports setup complete")
                 NuxState.NoUpdate -> if (!confirmed) {
                     confirmed = true
-                    quietly { client.markNuxCompleted() }
+                    quietly { target.markNuxCompleted() }
                 }
                 NuxState.UpdateReady -> {
                     if (options.blockSystemUpdate) {
@@ -213,14 +196,15 @@ class SetupOrchestrator {
                     }
                     if (!confirmed) {
                         confirmed = true
-                        quietly { client.markNuxCompleted() }
+                        quietly { target.markNuxCompleted() }
                     }
                 }
                 NuxState.WaitingForApps -> {
-                    val now = System.currentTimeMillis()
-                    if (now - skipSentAt > SKIP_RESEND_MS) {
+                    val now = clock()
+                    val sentAt = skipSentAt
+                    if (sentAt == null || now - sentAt > SKIP_RESEND_MS) {
                         skipSentAt = now
-                        quietly { client.skipAppsDownload() }
+                        quietly { target.skipAppsDownload() }
                     }
                 }
                 NuxState.WaitingForReboot, NuxState.Rebooting -> return finish(
@@ -231,10 +215,10 @@ class SetupOrchestrator {
                     if (!online) {
                         return finish(
                             StepStatus.Skipped,
-                            "The headset is not on Wi-Fi. Connect it on the headset or from the Wi-Fi screen, then run setup again.",
+                            "The headset dropped off Wi-Fi. Reconnect it in the Headset Wi-Fi card, then run setup again.",
                         )
                     }
-                    if (status.wifiOculusReachable == false && System.currentTimeMillis() - startedAt > NO_INTERNET_GRACE_MS) {
+                    if (status.wifiOculusReachable == false && clock() - startedAt > NO_INTERNET_GRACE_MS) {
                         return finish(
                             StepStatus.Skipped,
                             "The headset's Wi-Fi cannot reach the internet, so its setup is not moving. Switch it to another network and run setup again.",
@@ -243,11 +227,11 @@ class SetupOrchestrator {
                 }
                 NuxState.SafeMode, null -> return finish(
                     StepStatus.Failed,
-                    "Unexpected setup state ${status.nuxStatusCode}",
+                    "The headset reported an unexpected setup state (${status.nuxStatusCode})",
                 )
             }
 
-            if (System.currentTimeMillis() > deadline) {
+            if (clock() > deadline) {
                 return finish(
                     StepStatus.Skipped,
                     "Still at \"${state?.label}\". The account is in place, so carry on in the headset; run setup again later to check.",
@@ -263,10 +247,8 @@ class SetupOrchestrator {
         else -> state.label
     }
 
-    private suspend fun readStatus(client: QuestClient): DeviceStatusResponse? = try {
-        client.deviceStatus()
-    } catch (error: QuestSessionLostException) {
-        null
+    private suspend fun readStatus(target: SetupTarget): DeviceStatusResponse? = try {
+        target.deviceStatus()
     } catch (error: QuestProtocolException) {
         null
     }
@@ -275,7 +257,7 @@ class SetupOrchestrator {
         try {
             block()
         } catch (error: QuestRequestException) {
-            android.util.Log.d("MyQuestProto", "optional step rejected: ${error.message}")
+            DebugLog.d { "optional step rejected: code=${error.errorCode} ${error.details}" }
         }
     }
 
@@ -302,9 +284,6 @@ class SetupOrchestrator {
         try {
             block()
             emit(SetupEvent.StepFinished(id, StepStatus.Done))
-        } catch (error: QuestSessionLostException) {
-            emit(SetupEvent.StepFinished(id, StepStatus.Failed, error.message))
-            throw error
         } catch (error: QuestRequestException) {
             if (required) outcome.success = false
             emit(SetupEvent.StepFinished(id, if (required) StepStatus.Failed else StepStatus.Skipped, error.message))

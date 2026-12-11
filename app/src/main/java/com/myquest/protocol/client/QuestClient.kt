@@ -3,73 +3,63 @@ package com.myquest.protocol.client
 import android.bluetooth.BluetoothDevice
 import android.content.Context
 import com.myquest.protocol.ble.QuestGatt
+import com.myquest.protocol.ble.QuestTransportFactory
+import com.myquest.protocol.command.LockMethod
 import com.myquest.protocol.command.QuestCommand
 import com.myquest.protocol.crypto.QuestCrypto
 import com.myquest.protocol.proto.AdbPairingInfoResponse
-import com.myquest.protocol.proto.AdbStatusResponse
-import com.myquest.protocol.proto.BatteryStatusResponse
 import com.myquest.protocol.proto.BoolResponse
 import com.myquest.protocol.proto.BuildInfoResponse
 import com.myquest.protocol.proto.CombinedAccessTokenRequest
 import com.myquest.protocol.proto.ConnectStoredWifiRequest
-import com.myquest.protocol.proto.ControllerStatusRequest
 import com.myquest.protocol.proto.DevicePinRequest
 import com.myquest.protocol.proto.DevicePinStatusResponse
 import com.myquest.protocol.proto.DeviceStatusResponse
-import com.myquest.protocol.proto.FeatureAvailabilityResponse
 import com.myquest.protocol.proto.ForgetWifiRequest
 import com.myquest.protocol.proto.IntResponse
-import com.myquest.protocol.proto.ManagedModeLevelRequest
 import com.myquest.protocol.proto.MetaAccessTokenRequest
 import com.myquest.protocol.proto.OculusAccessTokenRequest
-import com.myquest.protocol.proto.OtaStatusResponse
-import com.myquest.protocol.proto.WipeDataRequest
-import com.myquest.protocol.proto.RetailNuxConfigurationRequest
 import com.myquest.protocol.proto.SetBoolRequest
 import com.myquest.protocol.proto.SetDeveloperModeRequest
-import com.myquest.protocol.proto.SetDeviceNameRequest
-import com.myquest.protocol.proto.SetExperimentGroupRequest
 import com.myquest.protocol.proto.SetSafetyWarningRequest
-import com.myquest.protocol.proto.SetSystemTimeRequest
 import com.myquest.protocol.proto.WifiConnectionRequest
 import com.myquest.protocol.proto.WifiNetworkMessage
 import com.myquest.protocol.proto.WifiScanResponse
 import com.myquest.protocol.proto.WifiStatusResponse
+import com.myquest.protocol.proto.WipeDataRequest
+import com.myquest.protocol.setup.SetupTarget
+import kotlinx.coroutines.flow.StateFlow
 
 class QuestClient internal constructor(
-    private val gatt: QuestGatt,
     private val connection: QuestConnection,
-) {
+) : SetupTarget {
 
-    val handshake: HandshakeResult get() = connection.lastHandshake
-
-    val serverCertificate: ByteArray? get() = connection.serverCertificate
+    override val authenticated: Boolean get() = connection.lastHandshake.authenticated
 
     val serverCertificateHash: ByteArray? get() = connection.serverCertificate?.let { QuestCrypto.sha256(it) }
 
-    suspend fun deviceStatus(): DeviceStatusResponse =
+    val linkState: StateFlow<LinkState> get() = connection.linkState
+
+    var onLinkLost: (() -> Unit)?
+        get() = connection.onLinkLost
+        set(value) {
+            connection.onLinkLost = value
+        }
+
+    suspend fun restoreLink() = connection.restore()
+
+    override suspend fun deviceStatus(): DeviceStatusResponse =
         DeviceStatusResponse.decode(connection.command(QuestCommand.DeviceStatus).orEmpty())
 
     suspend fun buildInfo(): BuildInfoResponse =
         BuildInfoResponse.decode(connection.command(QuestCommand.BuildInfo).orEmpty())
 
-    suspend fun featureAvailability(): FeatureAvailabilityResponse =
-        FeatureAvailabilityResponse.decode(connection.command(QuestCommand.FeatureAvailability).orEmpty())
+    suspend fun developerMode(): Boolean? =
+        IntResponse.decode(connection.command(QuestCommand.GetDeveloperMode).orEmpty()).value?.let { it != 0 }
 
-    suspend fun batteryStatus(): BatteryStatusResponse =
-        BatteryStatusResponse.decode(connection.command(QuestCommand.BatteryStatus).orEmpty())
-
-    suspend fun otaStatus(): OtaStatusResponse =
-        OtaStatusResponse.decode(connection.command(QuestCommand.OtaStatus).orEmpty())
-
-    suspend fun developerMode(): Int? =
-        IntResponse.decode(connection.command(QuestCommand.GetDeveloperMode).orEmpty()).value
-
-    suspend fun setDeveloperMode(mode: Int) {
-        connection.command(QuestCommand.SetDeveloperMode, SetDeveloperModeRequest(mode).encode())
+    suspend fun setDeveloperMode(enabled: Boolean) {
+        connection.command(QuestCommand.SetDeveloperMode, SetDeveloperModeRequest(if (enabled) 1 else 0).encode())
     }
-
-    suspend fun setDeveloperModeEnabled(enabled: Boolean) = setDeveloperMode(if (enabled) 1 else 0)
 
     suspend fun adbEnabled(): Boolean? =
         BoolResponse.decode(connection.command(QuestCommand.GetAdbEnabled).orEmpty()).enabled
@@ -88,7 +78,7 @@ class QuestClient internal constructor(
     suspend fun otaUpdatesEnabled(): Boolean? =
         BoolResponse.decode(connection.command(QuestCommand.GetOtaEnabled).orEmpty()).enabled
 
-    suspend fun setOtaUpdatesEnabled(enabled: Boolean) {
+    override suspend fun setOtaUpdatesEnabled(enabled: Boolean) {
         connection.command(QuestCommand.SetOtaEnabled, SetBoolRequest(enabled).encode())
     }
 
@@ -99,55 +89,44 @@ class QuestClient internal constructor(
         connection.command(QuestCommand.SetCrashReportsEnabled, SetBoolRequest(enabled).encode())
     }
 
-    suspend fun adbStatus(): AdbStatusResponse =
-        AdbStatusResponse.decode(connection.command(QuestCommand.GetAdbStatus).orEmpty())
+    suspend fun startWirelessPairing(): AdbPairingInfoResponse =
+        AdbPairingInfoResponse.decode(connection.command(QuestCommand.StartWirelessPairing).orEmpty())
 
-    suspend fun adbPairingDetails(): AdbPairingInfoResponse =
-        AdbPairingInfoResponse.decode(connection.command(QuestCommand.AdbPairingInfoAlt).orEmpty())
+    suspend fun wirelessPairingDetails(): AdbPairingInfoResponse =
+        AdbPairingInfoResponse.decode(connection.command(QuestCommand.WirelessPairingDetails).orEmpty())
 
-    suspend fun adbPairingInfo(): AdbPairingInfoResponse =
-        AdbPairingInfoResponse.decode(connection.command(QuestCommand.AdbPairingInfo).orEmpty())
-
-    suspend fun claimDevice(deviceKey: ByteArray) {
+    override suspend fun claimDevice(deviceKey: ByteArray) {
         connection.claim(deviceKey)
     }
 
-    suspend fun submitOculusAccessToken(accessToken: String, userId: String? = null) {
+    override suspend fun submitOculusAccessToken(accessToken: String, userId: String?) {
         connection.command(
             QuestCommand.OculusAccessToken,
             OculusAccessTokenRequest(accessToken, userId).encode(),
         )
     }
 
-    suspend fun submitMetaAccessToken(accessToken: String, userId: String? = null) {
+    override suspend fun submitMetaAccessToken(accessToken: String, userId: String?) {
         connection.command(
             QuestCommand.MetaAccessToken,
             MetaAccessTokenRequest(accessToken, userId).encode(),
         )
     }
 
-    suspend fun submitCombinedAccessToken(request: CombinedAccessTokenRequest) {
+    override suspend fun submitCombinedAccessToken(request: CombinedAccessTokenRequest) {
         connection.command(QuestCommand.CombinedAccessToken, request.encode())
     }
 
-    suspend fun setSafetyWarningAcknowledged(acknowledged: Boolean) {
+    override suspend fun setSafetyWarningAcknowledged(acknowledged: Boolean) {
         connection.command(QuestCommand.SetSafetyWarning, SetSafetyWarningRequest(acknowledged).encode())
     }
 
-    suspend fun markNuxCompleted() {
+    override suspend fun markNuxCompleted() {
         connection.command(QuestCommand.NuxCompleted)
     }
 
-    suspend fun skipAppsDownload() {
+    override suspend fun skipAppsDownload() {
         connection.command(QuestCommand.SkipAppsDownload)
-    }
-
-    suspend fun applyRetailNuxConfiguration(request: RetailNuxConfigurationRequest) {
-        connection.command(QuestCommand.RetailNuxConfiguration, request.encode())
-    }
-
-    suspend fun setExperimentGroup(name: String?) {
-        connection.command(QuestCommand.SetExperimentGroup, SetExperimentGroupRequest(name).encode())
     }
 
     suspend fun wifiScan(): WifiScanResponse =
@@ -180,8 +159,8 @@ class QuestClient internal constructor(
         connection.command(QuestCommand.WipeData, WipeDataRequest(devicePin).encode())
     }
 
-    suspend fun setDevicePin(newPin: String?, oldPin: String?, method: Int? = null) {
-        connection.command(QuestCommand.SetDevicePin, DevicePinRequest(newPin, oldPin, method).encode())
+    suspend fun setDevicePin(newPin: String, oldPin: String?) {
+        connection.command(QuestCommand.SetDevicePin, DevicePinRequest(newPin, oldPin, LockMethod.PIN).encode())
     }
 
     suspend fun devicePinStatus(): DevicePinStatusResponse =
@@ -191,27 +170,11 @@ class QuestClient internal constructor(
         connection.command(QuestCommand.RemoveDevicePin)
     }
 
-    suspend fun managedModeLevel(): Int? =
-        IntResponse.decode(connection.command(QuestCommand.GetManagedModeLevel).orEmpty()).value
-
-    suspend fun setManagedModeLevel(level: Int) {
-        connection.command(QuestCommand.SetManagedModeLevel, ManagedModeLevelRequest(level).encode())
-    }
-
-    suspend fun setDeviceName(name: String) {
-        connection.command(QuestCommand.SetDeviceName, SetDeviceNameRequest(name).encode())
-    }
-
-    suspend fun setSystemTime(timeMillis: Long, timeZoneId: String? = null) {
-        connection.command(QuestCommand.SetSystemTime, SetSystemTimeRequest(timeMillis, timeZoneId).encode())
-    }
-
-    suspend fun controllerStatus(timeoutMillis: Int? = null): ByteArray? =
-        connection.command(QuestCommand.ControllerStatus, ControllerStatusRequest(timeoutMillis).encode())
-
-    fun disconnect() = gatt.close()
+    fun disconnect() = connection.close()
 
     companion object {
+        private const val CONNECT_ATTEMPTS = 2
+
         suspend fun connect(
             context: Context,
             device: BluetoothDevice,
@@ -220,16 +183,28 @@ class QuestClient internal constructor(
             pinnedCertificateHash: ByteArray? = null,
             clientVersion: String? = null,
         ): QuestClient {
-            val gatt = QuestGatt(context, device)
-            gatt.connect()
-            val connection = QuestConnection(gatt, clientName = "MyQuest", clientVersion = clientVersion)
-            try {
-                connection.handshake(deviceKey, devicePin, pinnedCertificateHash)
-                return QuestClient(gatt, connection)
-            } catch (t: Throwable) {
-                gatt.close()
-                throw t
+            val factory = QuestTransportFactory { onLinkLost ->
+                var failure: QuestProtocolException? = null
+                var opened: QuestGatt? = null
+                var attempt = 0
+                while (opened == null && attempt < CONNECT_ATTEMPTS) {
+                    attempt++
+                    val gatt = QuestGatt(context, device, onLinkLost)
+                    try {
+                        gatt.connect()
+                        opened = gatt
+                    } catch (error: QuestProtocolException) {
+                        failure = error
+                    }
+                }
+                opened ?: throw QuestDisconnectedException(
+                    "Could not reach the headset over Bluetooth. Wake it up and keep it close.",
+                    failure,
+                )
             }
+            val connection = QuestConnection(factory, clientName = "MyQuest", clientVersion = clientVersion)
+            connection.open(deviceKey, devicePin, pinnedCertificateHash)
+            return QuestClient(connection)
         }
     }
 }

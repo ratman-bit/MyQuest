@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.Icon
@@ -22,6 +24,7 @@ import com.myquest.BuildConfig
 import com.myquest.ui.MainViewModel
 import com.myquest.ui.components.InfoRow
 import com.myquest.ui.components.SectionCard
+import com.myquest.ui.components.SupportingText
 import com.myquest.ui.components.SwitchRow
 
 @Composable
@@ -46,6 +49,7 @@ fun SettingsScreen(viewModel: MainViewModel) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .verticalScroll(rememberScrollState())
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
@@ -64,7 +68,7 @@ fun SettingsScreen(viewModel: MainViewModel) {
                 Text("Saved headsets", style = MaterialTheme.typography.titleLarge)
                 SwitchRow(
                     title = "Link by serial number",
-                    subtitle = "When a saved headset shows up under a new Bluetooth address, connect it to its saved setup and reuse the same key",
+                    subtitle = "When a saved headset shows up under a new Bluetooth address, recognise it and reuse its saved key",
                     checked = linkBySerial,
                     enabled = true,
                     onCheckedChange = viewModel::setLinkBySerial,
@@ -85,7 +89,23 @@ fun SettingsScreen(viewModel: MainViewModel) {
             SectionCard {
                 Text("About", style = MaterialTheme.typography.titleLarge)
                 InfoRow("Version", BuildConfig.VERSION_NAME)
-                InfoRow("Package", BuildConfig.APPLICATION_ID)
+                InfoRow("Made by", "ratman-bit")
+                InfoRow("License", "Apache-2.0")
+                SupportingText(
+                    "MyQuest is an independent project and is not affiliated with or endorsed by Meta. Meta Quest and Oculus are trademarks of Meta Platforms, Inc.",
+                )
+            }
+
+            SectionCard {
+                Text("Open-source software", style = MaterialTheme.typography.titleLarge)
+                InfoRow("AndroidX, Jetpack Compose, Kotlin", "Apache-2.0")
+                InfoRow("libadb-android, Conscrypt, Okio", "Apache-2.0")
+                InfoRow("spake2-java", "LGPL-3.0")
+                InfoRow("Bouncy Castle", "MIT")
+                InfoRow("TweetNaCl", "Public domain")
+                SupportingText(
+                    "Full notices and license texts are in THIRD_PARTY_NOTICES.md at github.com/ratman-bit/MyQuest.",
+                )
             }
         }
     }

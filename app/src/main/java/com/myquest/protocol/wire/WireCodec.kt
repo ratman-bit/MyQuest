@@ -68,11 +68,6 @@ class ProtoWriter {
         if (value == null) return
         bytes(field, value)
     }
-
-    fun repeatedMessage(field: Int, values: List<ByteArray>?) {
-        if (values == null) return
-        for (v in values) bytes(field, v)
-    }
 }
 
 class ProtoReader(private val data: ByteArray, private var pos: Int = 0, private val end: Int = data.size) {
@@ -111,13 +106,6 @@ class ProtoReader(private val data: ByteArray, private var pos: Int = 0, private
     }
 
     fun readString(): String = String(readBytes(), Charsets.UTF_8)
-
-    fun readMessageSlice(): ProtoReader {
-        val len = readVarint().toInt()
-        val reader = ProtoReader(data, pos, pos + len)
-        pos += len
-        return reader
-    }
 
     fun skip(wire: Int) {
         when (wire) {

@@ -1,30 +1,28 @@
 package com.myquest.data.adb
 
 import com.myquest.protocol.proto.AdbPairingInfoResponse
-import com.myquest.protocol.proto.AdbStatusResponse
 
 data class AdbPairingInstructions(
+    val host: String,
+    val pairingPort: Int,
     val pairCommand: String,
     val connectCommand: String?,
 ) {
+    fun withConnectPort(port: Int): AdbPairingInstructions = copy(connectCommand = "adb connect $host:$port")
+
     companion object {
         fun from(info: AdbPairingInfoResponse): AdbPairingInstructions? {
-            if (!info.canPair) return null
-            return AdbPairingInstructions(
-                pairCommand = "adb pair ${info.host}:${info.pairingPort} ${info.pairingCode}",
-                connectCommand = info.connectPort?.takeIf { it > 0 }?.let { "adb connect ${info.host}:$it" },
+            val host = info.host
+            val port = info.pairingPort
+            if (!info.canPair || host == null || port == null) return null
+            val base = AdbPairingInstructions(
+                host = host,
+                pairingPort = port,
+                pairCommand = "adb pair $host:$port ${info.pairingCode}",
+                connectCommand = null,
             )
-        }
-    }
-}
-
-data class AdbConnectInstructions(val connectCommand: String?) {
-    companion object {
-        fun from(status: AdbStatusResponse): AdbConnectInstructions {
-            val endpoint = status.ipAddress?.let { ip ->
-                status.port?.let { port -> "$ip:$port" }
-            }
-            return AdbConnectInstructions(endpoint?.let { "adb connect $it" })
+            val connectPort = info.connectPort?.takeIf { it > 0 } ?: return base
+            return base.withConnectPort(connectPort)
         }
     }
 }

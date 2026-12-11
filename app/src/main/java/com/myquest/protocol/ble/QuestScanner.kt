@@ -12,19 +12,6 @@ import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 
-data class DiscoveredHeadset(
-    val address: String,
-    val name: String?,
-    val rssi: Int,
-    val advertisesCompanionService: Boolean,
-    val serial: String? = null,
-) {
-    val looksLikeQuest: Boolean
-        get() = advertisesCompanionService ||
-            serial != null ||
-            (name?.let { it.contains("quest", true) || it.contains("oculus", true) } ?: false)
-}
-
 class QuestScanner(private val context: Context) {
 
     private val adapter by lazy {

@@ -2,13 +2,12 @@
 
 package com.myquest.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -18,11 +17,13 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Error
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -39,10 +40,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.myquest.protocol.setup.SetupEvent
 import com.myquest.protocol.setup.SetupMode
+import com.myquest.protocol.setup.SetupOptions
 import com.myquest.protocol.setup.StepStatus
 import com.myquest.ui.MainViewModel
 import com.myquest.ui.Screen
 import com.myquest.ui.components.SectionCard
+import com.myquest.ui.components.SupportingText
 import com.myquest.ui.components.WifiNetworksCard
 import kotlinx.coroutines.launch
 
@@ -55,15 +58,22 @@ fun SetupScreen(viewModel: MainViewModel, screen: Screen.Setup) {
     var oculusUserId by remember { mutableStateOf("") }
     var metaToken by remember { mutableStateOf("") }
     var metaUserId by remember { mutableStateOf("") }
-    var anonymousToken by remember { mutableStateOf("0") }
-    var anonymousUserId by remember { mutableStateOf("1") }
+    var anonymousToken by remember { mutableStateOf(SetupOptions.DEFAULT_ANONYMOUS_TOKEN) }
+    var anonymousUserId by remember { mutableStateOf(SetupOptions.DEFAULT_ANONYMOUS_USER_ID) }
     var blockSystemUpdate by remember { mutableStateOf(true) }
     var showNetworks by remember { mutableStateOf(false) }
+    var showAdvanced by remember { mutableStateOf(false) }
+    var confirmLeave by remember { mutableStateOf(false) }
     val headsetOnline = viewModel.deviceStatus?.wifiConnected
 
     val reachesMeta = viewModel.deviceStatus?.wifiOculusReachable
     val updatePercent = viewModel.deviceStatus?.headsetUpdatePercent ?: 0
     val updateDownloading = viewModel.deviceStatus?.otaAvailable == true && updatePercent in 1..99
+    val missingTokens = !anonymous && (oculusToken.isBlank() || oculusUserId.isBlank() || metaToken.isBlank())
+
+    val leave = { if (viewModel.setupRunning) confirmLeave = true else viewModel.back() }
+
+    BackHandler(enabled = viewModel.setupRunning) { confirmLeave = true }
 
     LaunchedEffect(screen.address) { viewModel.refreshWifi() }
     LaunchedEffect(screen.address, blockSystemUpdate) { viewModel.setHeadsetUpdatesBlocked(blockSystemUpdate) }
@@ -78,11 +88,11 @@ fun SetupScreen(viewModel: MainViewModel, screen: Screen.Setup) {
                 .padding(start = 8.dp, end = 16.dp, top = 20.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = { viewModel.back() }) {
+            IconButton(onClick = { leave() }) {
                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
             }
             Text(
-                if (anonymous) "Anonymous setup" else "Logged-in setup",
+                if (anonymous) "Setup without an account" else "Setup with account tokens",
                 style = MaterialTheme.typography.headlineSmall,
                 modifier = Modifier.weight(1f),
             )
@@ -95,22 +105,29 @@ fun SetupScreen(viewModel: MainViewModel, screen: Screen.Setup) {
                 .padding(start = 16.dp, end = 16.dp, bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            SectionCard(container = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)) {
+                Text("How this works", style = MaterialTheme.typography.titleLarge)
+                GuideLine("1", "Tap Start setup and keep the phone near the headset. This takes a few minutes.")
+                GuideLine("2", "When asked, pick a Wi-Fi network for the headset on this screen.")
+                GuideLine(
+                    "3",
+                    "The headset still shows its own welcome screens afterwards. Click through them with a controller; on older firmware the last one asks you to press the Meta button, which cannot be done from the phone.",
+                )
+            }
+
             SectionCard {
                 Text("Firmware", style = MaterialTheme.typography.titleLarge)
-                OptionToggle("Keep current firmware (block system update)", blockSystemUpdate) { blockSystemUpdate = it }
-                Text(
-                    when (viewModel.headsetUpdatesEnabled) {
-                        false -> "System updates are off on the headset."
+                OptionToggle("Keep the current firmware", blockSystemUpdate) { blockSystemUpdate = it }
+                SupportingText(
+                    when (viewModel.controls.otaEnabled) {
+                        false -> "System updates are off on the headset, so it stays on its current firmware."
                         true -> "System updates are on. The headset will download an update once it is online."
                         null -> "Checking the headset's update setting…"
                     },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 if (updateDownloading) {
-                    Text(
+                    SupportingText(
                         "The headset has already started downloading an update ($updatePercent%). To stay on this firmware, factory reset it and start again.",
-                        style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.error,
                     )
                 }
@@ -136,23 +153,20 @@ fun SetupScreen(viewModel: MainViewModel, screen: Screen.Setup) {
                             }
                         }
                         if (reachesMeta == false) {
-                            Text(
+                            SupportingText(
                                 "This network cannot reach Meta's servers. If setup stalls at the update check, switch the headset to another network.",
-                                style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.error,
                             )
                         }
                     }
-                    false -> Text(
-                        "The headset is not on Wi-Fi yet. Start setup first; when it asks for Wi-Fi, pick a network below.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    false -> SupportingText(
+                        if (blockSystemUpdate) {
+                            "The headset is not on Wi-Fi yet. Pick a network below; system updates are switched off first."
+                        } else {
+                            "The headset is not on Wi-Fi yet. Pick a network below."
+                        },
                     )
-                    null -> Text(
-                        "Checking the headset's connection…",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    null -> SupportingText("Checking the headset's connection…")
                 }
             }
 
@@ -162,32 +176,34 @@ fun SetupScreen(viewModel: MainViewModel, screen: Screen.Setup) {
 
             SectionCard {
                 if (anonymous) {
-                    Text("Anonymous", style = MaterialTheme.typography.titleLarge)
-                    Text(
-                        "Adds a local placeholder account so the headset's own setup can finish without a real Meta account. The headset must be on Wi-Fi.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    Text("Local account", style = MaterialTheme.typography.titleLarge)
+                    SupportingText(
+                        "MyQuest gives the headset a placeholder account, so its setup can finish without a Meta account. Nothing is sent to Meta by this phone.",
                     )
-                    OutlinedTextField(
-                        value = anonymousToken,
-                        onValueChange = { anonymousToken = it },
-                        label = { Text("Account token") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = anonymousUserId,
-                        onValueChange = { anonymousUserId = it },
-                        label = { Text("Account user id") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                    TextButton(onClick = { showAdvanced = !showAdvanced }) {
+                        Text(if (showAdvanced) "Hide advanced" else "Advanced")
+                    }
+                    if (showAdvanced) {
+                        SupportingText("The placeholder values sent to the headset. Leave them as they are unless you know you need others.")
+                        OutlinedTextField(
+                            value = anonymousToken,
+                            onValueChange = { anonymousToken = it },
+                            label = { Text("Placeholder token") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = anonymousUserId,
+                            onValueChange = { anonymousUserId = it },
+                            label = { Text("Placeholder user id") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                 } else {
-                    Text("Account", style = MaterialTheme.typography.titleLarge)
-                    Text(
-                        "Provide both access tokens and the Oculus user id. The headset must be on Wi-Fi.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    Text("Account tokens", style = MaterialTheme.typography.titleLarge)
+                    SupportingText(
+                        "Signs the headset in with tokens from an existing Meta account session. MyQuest does not log in for you, and this mode has not been verified against real accounts yet.",
                     )
                     OutlinedTextField(
                         value = oculusToken,
@@ -220,34 +236,36 @@ fun SetupScreen(viewModel: MainViewModel, screen: Screen.Setup) {
                 }
             }
 
-            Button(
-                onClick = {
-                    scope.launch {
-                        val options = viewModel.buildSetupOptions(
-                            address = screen.address,
-                            mode = screen.mode,
-                            oculusToken = oculusToken,
-                            oculusUserId = oculusUserId,
-                            metaToken = metaToken,
-                            metaUserId = metaUserId,
-                            anonymousToken = anonymousToken,
-                            anonymousUserId = anonymousUserId,
-                            blockSystemUpdate = blockSystemUpdate,
-                        )
-                        viewModel.runSetup(screen.mode, options)
-                    }
-                },
-                enabled = !viewModel.setupRunning,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(if (viewModel.setupRunning) "Running…" else "Start setup")
+            if (viewModel.setupRunning) {
+                OutlinedButton(onClick = { viewModel.stopSetup() }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Stop setup")
+                }
+            } else {
+                Button(
+                    onClick = {
+                        scope.launch {
+                            val options = viewModel.buildSetupOptions(
+                                address = screen.address,
+                                mode = screen.mode,
+                                oculusToken = oculusToken,
+                                oculusUserId = oculusUserId,
+                                metaToken = metaToken,
+                                metaUserId = metaUserId,
+                                anonymousToken = anonymousToken,
+                                anonymousUserId = anonymousUserId,
+                                blockSystemUpdate = blockSystemUpdate,
+                            )
+                            viewModel.runSetup(options)
+                        }
+                    },
+                    enabled = !missingTokens,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(if (viewModel.setupFinished == null) "Start setup" else "Run setup again")
+                }
             }
-            if (headsetOnline == false) {
-                Text(
-                    "You can start now. The app adds the account first, then waits for you to connect the headset to Wi-Fi above.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            if (missingTokens) {
+                SupportingText("Fill in both access tokens and the Oculus user id to start.")
             }
 
             if (viewModel.setupEvents.isNotEmpty()) {
@@ -256,27 +274,50 @@ fun SetupScreen(viewModel: MainViewModel, screen: Screen.Setup) {
 
             if (viewModel.setupFinished != null && anonymous) {
                 SectionCard {
-                    Text("Pairing-code screen", style = MaterialTheme.typography.titleLarge)
-                    Text(
-                        "If the headset is waiting on the \"connect with the Meta Quest app\" screen with a code, tap this while that screen is showing.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    Text("Stuck on a pairing code?", style = MaterialTheme.typography.titleLarge)
+                    SupportingText(
+                        "If the headset shows \"connect with the Meta Quest app\" and a code, tap this while that screen is showing.",
                     )
                     Button(
                         onClick = { viewModel.signHeadsetIn() },
                         enabled = !viewModel.signingIn && !viewModel.setupRunning,
                         modifier = Modifier.fillMaxWidth(),
-                    ) { Text(if (viewModel.signingIn) "Sending…" else "Sign headset in now") }
+                    ) { Text(if (viewModel.signingIn) "Sending…" else "Send the account again") }
                 }
             }
 
             if (viewModel.setupFinished != null) {
-                Button(
-                    onClick = { viewModel.resetTo(Screen.Home) },
+                OutlinedButton(
+                    onClick = { viewModel.back() },
                     modifier = Modifier.fillMaxWidth(),
-                ) { Text("Done") }
+                ) { Text("Back to headset") }
             }
         }
+    }
+
+    if (confirmLeave) {
+        AlertDialog(
+            onDismissRequest = { confirmLeave = false },
+            title = { Text("Stop setup?") },
+            text = { Text("Setup is still running. Leaving this screen stops it; you can start it again later.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmLeave = false
+                    viewModel.back()
+                }) { Text("Stop and leave") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmLeave = false }) { Text("Keep running") }
+            },
+        )
+    }
+}
+
+@Composable
+private fun GuideLine(number: String, text: String) {
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(number, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+        Text(text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
     }
 }
 
@@ -308,7 +349,10 @@ private fun SetupProgress(viewModel: MainViewModel) {
             }
         }
         when (viewModel.setupFinished) {
-            true -> Text("Setup complete", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+            true -> {
+                Text("Done on the phone side", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+                SupportingText("Now put the headset on and finish its welcome screens with a controller.")
+            }
             false -> Text("Setup is not finished yet", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.error)
             null -> Unit
         }

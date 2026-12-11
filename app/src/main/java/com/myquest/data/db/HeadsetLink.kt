@@ -19,8 +19,8 @@ interface HeadsetLinkDao {
     @Query("SELECT * FROM headset_links WHERE address = :address LIMIT 1")
     suspend fun find(address: String): HeadsetLink?
 
-    @Query("SELECT * FROM headset_links WHERE primaryAddress = :primary ORDER BY lastUsedEpochMs DESC LIMIT 1")
-    suspend fun latestFor(primary: String): HeadsetLink?
+    @Query("SELECT address FROM headset_links WHERE primaryAddress = :primary")
+    suspend fun addressesFor(primary: String): List<String>
 
     @Upsert
     suspend fun upsert(link: HeadsetLink)

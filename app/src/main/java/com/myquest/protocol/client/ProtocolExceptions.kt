@@ -2,24 +2,21 @@ package com.myquest.protocol.client
 
 open class QuestProtocolException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
-class QuestDisconnectedException(message: String = "Headset disconnected") : QuestProtocolException(message)
+class QuestDisconnectedException(
+    message: String = "The headset disconnected",
+    cause: Throwable? = null,
+) : QuestProtocolException(message, cause)
 
 class QuestHandshakeException(message: String, cause: Throwable? = null) : QuestProtocolException(message, cause)
 
-class QuestAuthenticationException(message: String) : QuestProtocolException(message)
+class QuestAuthenticationException(message: String, val pinRejected: Boolean = false) : QuestProtocolException(message)
 
 class QuestSessionLostException(
-    message: String = "The headset reset the secure session. Disconnect and connect again.",
+    message: String = "The headset reset the secure session",
 ) : QuestProtocolException(message)
 
 class QuestRequestException(
     val errorCode: Int?,
     val description: String?,
     val details: String?,
-) : QuestProtocolException(buildString {
-    append(description ?: "Request error")
-    if (errorCode != null) append(" (code $errorCode)")
-    if (details != null) append(": ").append(details)
-})
-
-class QuestCommandUnsupportedException(message: String) : QuestProtocolException(message)
+) : QuestProtocolException(HeadsetErrors.describe(errorCode, details ?: description))

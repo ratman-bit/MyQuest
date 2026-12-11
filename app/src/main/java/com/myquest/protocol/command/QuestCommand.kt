@@ -17,21 +17,12 @@ enum class QuestCommand(val code: Int) {
     MetaAccessToken(2301),
     CombinedAccessToken(2302),
 
-    ControllerScan(3001),
-    ControllerPair(3002),
-    ControllerStatus(3003),
-    ControllerUnpair(3004),
-    ControllerHandedness(3005),
-    ControllerConfigure(3006),
-    ControllerUpdate(3009),
-
     SetDevicePin(4001),
     DevicePinStatus(4002),
     PinUnlock(4004),
     RemoveDevicePin(4006),
 
     WipeData(5001),
-    OtaStatus(5005),
 
     SetDeveloperMode(6001),
     GetDeveloperMode(6002),
@@ -43,37 +34,16 @@ enum class QuestCommand(val code: Int) {
     GetOtaEnabled(6008),
     SetCrashReportsEnabled(6009),
     GetCrashReportsEnabled(6010),
-    SetDeviceName(6015),
-    AdbPairingInfo(6018),
-    AdbPairingInfoAlt(6019),
+    StartWirelessPairing(6018),
+    WirelessPairingDetails(6019),
 
     DeviceStatus(8001),
     BuildInfo(8002),
-    FeatureAvailability(8003),
-    BatteryStatus(8004),
 
-    SetSystemTime(9002),
     SetSafetyWarning(9101),
     NuxCompleted(9201),
-    SetExperimentGroup(9202),
-
-    GetAdbStatus(10001),
-
-    SetManagedModeLevel(11001),
-    GetManagedModeLevel(11002),
-
-    CastDiscover(13001),
-    CastStart(13002),
-    CastStatus(13003),
-    CastStop(13004),
 
     SkipAppsDownload(14001),
-    RetailNuxConfiguration(14002);
-
-    companion object {
-        private val byCode = entries.associateBy { it.code }
-        fun fromCode(code: Int): QuestCommand? = byCode[code]
-    }
 }
 
 object MessageType {
@@ -94,8 +64,39 @@ object WifiReachability {
     const val ROUTER_UNREACHABLE = 4
 }
 
+object LockMethod {
+    const val PIN = 2
+}
+
 object RequestError {
+    const val UNKNOWN = 0
+    const val BAD_REQUEST = 1
+    const val UNSUPPORTED_METHOD = 2
+    const val BATTERY_TOO_LOW = 3
+    const val BAD_ARGUMENT = 4
+    const val AUTHENTICATION_FAILURE = 5
+    const val TIMED_OUT = 6
+    const val ALREADY_IN_PROGRESS = 7
+    const val USER_PIN_REQUIRED = 8
+    const val INTERNAL_ERROR = 9
+    const val WIFI_NO_NETWORK = 11
+    const val WIFI_INVALID_AUTH = 12
+    const val BAD_ACCESS_TOKEN = 13
+    const val DEVICE_WIFI_ERROR = 14
+    const val DEVICE_BLE_ERROR = 15
     const val WIFI_NO_INTERNET = 16
+    const val WIFI_AUTH_TIMEOUT = 17
+    const val WIFI_IP_CONFIG_FAIL = 18
+    const val OPERATION_NOT_ALLOWED = 19
+    const val BAD_LOCK_PIN = 401
+    const val PIN_LOCK_NOT_SET = 402
+    const val TOO_MANY_PIN_TRIES = 403
+    const val GK_CHECK_FAILED = 801
+    const val WRONG_USER_LOGGED_IN = 901
+    const val INVALID_LOGIN_CREDENTIALS = 1002
+    const val NO_LINKED_OCULUS_ACCOUNT = 1003
+    const val TWO_FACTOR_LOGIN_REQUIRED = 1004
+    const val ACCOUNT_ALREADY_ON_DEVICE = 1005
 }
 
 object ResponseStatus {

@@ -9,41 +9,46 @@ import android.bluetooth.BluetoothProfile
 import android.content.Context
 import com.myquest.protocol.client.QuestDisconnectedException
 import com.myquest.protocol.client.QuestProtocolException
+import com.myquest.util.DebugLog
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.ByteArrayOutputStream
 
 @SuppressLint("MissingPermission")
 class QuestGatt(
     private val context: Context,
     private val device: BluetoothDevice,
-) {
+    private val onLinkLost: () -> Unit = {},
+) : QuestTransport {
 
     private val transactionMutex = Mutex()
 
-    private var gatt: BluetoothGatt? = null
-    private var characteristic: BluetoothGattCharacteristic? = null
+    @Volatile private var gatt: BluetoothGatt? = null
+    @Volatile private var characteristic: BluetoothGattCharacteristic? = null
 
     @Volatile private var connectDeferred: CompletableDeferred<Unit>? = null
     @Volatile private var writeDeferred: CompletableDeferred<Unit>? = null
     @Volatile private var readDeferred: CompletableDeferred<ByteArray>? = null
     @Volatile private var closed = false
+    @Volatile private var linkUp = false
 
-    val deviceAddress: String get() = device.address
+    override val deviceAddress: String get() = device.address
+
+    override val isOpen: Boolean get() = linkUp && !closed
 
     private val callback = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
+            DebugLog.d { "GATT state=$newState status=$status" }
             when (newState) {
-                BluetoothProfile.STATE_CONNECTED -> gatt.discoverServices()
-                BluetoothProfile.STATE_DISCONNECTED -> {
-                    val cause = QuestDisconnectedException()
-                    connectDeferred?.completeExceptionally(cause)
-                    writeDeferred?.completeExceptionally(cause)
-                    readDeferred?.completeExceptionally(cause)
+                BluetoothProfile.STATE_CONNECTED -> {
+                    if (status != BluetoothGatt.GATT_SUCCESS || !gatt.discoverServices()) {
+                        linkDown("Bluetooth connection failed ($status)")
+                    }
                 }
+                BluetoothProfile.STATE_DISCONNECTED -> linkDown("Headset disconnected")
             }
         }
 
@@ -55,11 +60,14 @@ class QuestGatt(
             val service = gatt.getService(BleConstants.SERVICE_UUID)
             val char = service?.getCharacteristic(BleConstants.CHARACTERISTIC_UUID)
             if (char == null) {
-                connectDeferred?.completeExceptionally(QuestProtocolException("Companion service not found"))
+                connectDeferred?.completeExceptionally(
+                    QuestProtocolException("This device does not offer the headset setup service"),
+                )
                 return
             }
             char.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
             characteristic = char
+            linkUp = true
             connectDeferred?.complete(Unit)
         }
 
@@ -67,7 +75,8 @@ class QuestGatt(
             if (status == BluetoothGatt.GATT_SUCCESS) {
                 writeDeferred?.complete(Unit)
             } else {
-                writeDeferred?.completeExceptionally(QuestProtocolException("Characteristic write failed ($status)"))
+                linkUp = false
+                writeDeferred?.completeExceptionally(QuestDisconnectedException("Bluetooth transfer failed ($status)"))
             }
         }
 
@@ -85,38 +94,48 @@ class QuestGatt(
             if (status == BluetoothGatt.GATT_SUCCESS && value != null) {
                 readDeferred?.complete(value)
             } else {
-                readDeferred?.completeExceptionally(QuestProtocolException("Characteristic read failed ($status)"))
+                linkUp = false
+                readDeferred?.completeExceptionally(QuestDisconnectedException("Bluetooth transfer failed ($status)"))
             }
         }
     }
 
-    suspend fun connect(timeoutMs: Long = 20_000L) {
+    private fun linkDown(reason: String) {
+        val wasUp = linkUp
+        linkUp = false
+        val cause = QuestDisconnectedException(reason)
+        connectDeferred?.completeExceptionally(cause)
+        writeDeferred?.completeExceptionally(cause)
+        readDeferred?.completeExceptionally(cause)
+        if (wasUp && !closed) onLinkLost()
+    }
+
+    suspend fun connect(timeoutMs: Long = CONNECT_TIMEOUT_MS) {
         val deferred = CompletableDeferred<Unit>()
         connectDeferred = deferred
-        gatt = device.connectGatt(context, false, callback, BluetoothDevice.TRANSPORT_LE)
-        if (gatt == null) throw QuestProtocolException("Unable to open GATT connection")
-        withTimeout(timeoutMs) { deferred.await() }
+        try {
+            gatt = device.connectGatt(context, false, callback, BluetoothDevice.TRANSPORT_LE)
+                ?: throw QuestDisconnectedException("Bluetooth could not start a connection")
+            withTimeoutOrNull(timeoutMs) { deferred.await() }
+                ?: throw QuestDisconnectedException("The headset did not answer over Bluetooth")
+        } catch (error: Throwable) {
+            close()
+            throw error
+        }
     }
 
-    suspend fun transact(
-        packet: ByteArray,
-        timeoutMs: Long = 15_000L,
-        responseBudgetMs: Long = BleConstants.RESPONSE_BUDGET_MS,
-    ): ByteArray = transactionMutex.withLock {
-        if (closed) throw QuestDisconnectedException()
-        writeAll(packet, timeoutMs)
-        readAll(timeoutMs, responseBudgetMs)
+    override suspend fun transact(packet: ByteArray, responseBudgetMs: Long): ByteArray = transactionMutex.withLock {
+        if (!isOpen) throw QuestDisconnectedException()
+        writeAll(packet)
+        readAll(responseBudgetMs)
     }
 
-    suspend fun receive(
-        timeoutMs: Long = 15_000L,
-        responseBudgetMs: Long = BleConstants.RESPONSE_BUDGET_MS,
-    ): ByteArray = transactionMutex.withLock {
-        if (closed) throw QuestDisconnectedException()
-        readAll(timeoutMs, responseBudgetMs)
+    override suspend fun receive(responseBudgetMs: Long): ByteArray = transactionMutex.withLock {
+        if (!isOpen) throw QuestDisconnectedException()
+        readAll(responseBudgetMs)
     }
 
-    private suspend fun writeAll(packet: ByteArray, timeoutMs: Long) {
+    private suspend fun writeAll(packet: ByteArray) {
         var offset = 0
         var sequence = 0
         while (offset < packet.size) {
@@ -127,24 +146,24 @@ class QuestGatt(
             chunk[0] = (high or if (isFinal) BleConstants.FINAL_CHUNK_FLAG else 0).toByte()
             chunk[1] = (sequence and 0xff).toByte()
             System.arraycopy(packet, offset, chunk, 2, dataLength)
-            awaitWrite(chunk, timeoutMs)
+            awaitWrite(chunk)
             offset += dataLength
             sequence++
         }
     }
 
-    private suspend fun readAll(timeoutMs: Long, responseBudgetMs: Long): ByteArray {
+    private suspend fun readAll(responseBudgetMs: Long): ByteArray {
         val incoming = ByteArrayOutputStream()
         var expectedSequence = 0
         val idleDeadline = System.nanoTime() + responseBudgetMs * 1_000_000L
         while (true) {
-            val value = awaitRead(timeoutMs)
+            val value = awaitRead()
             val notReady = (value.size == 1 && (value[0].toInt() and 0xff) == 0xff) ||
                 (expectedSequence == 0 && value.size == 4 &&
                     (value[0].toInt() and 0xff) == 0x2d && (value[1].toInt() and 0xff) == 0x2d)
             if (notReady) {
                 if (System.nanoTime() > idleDeadline) {
-                    throw QuestProtocolException("Headset did not return a response in time")
+                    throw QuestProtocolException("The headset did not answer in time")
                 }
                 delay(POLL_DELAY_MS)
                 continue
@@ -159,34 +178,37 @@ class QuestGatt(
         return incoming.toByteArray()
     }
 
-    private suspend fun awaitWrite(value: ByteArray, timeoutMs: Long) {
-        val char = characteristic ?: throw QuestProtocolException("Not connected")
-        val activeGatt = gatt ?: throw QuestProtocolException("Not connected")
+    private fun stalled(): QuestDisconnectedException {
+        linkUp = false
+        return QuestDisconnectedException()
+    }
+
+    private suspend fun awaitWrite(value: ByteArray) {
+        val char = characteristic ?: throw stalled()
+        val activeGatt = gatt ?: throw stalled()
         val deferred = CompletableDeferred<Unit>()
         writeDeferred = deferred
         @Suppress("DEPRECATION")
-        run {
+        val started = run {
             char.value = value
-            if (!activeGatt.writeCharacteristic(char)) {
-                throw QuestProtocolException("writeCharacteristic returned false")
-            }
+            activeGatt.writeCharacteristic(char)
         }
-        withTimeout(timeoutMs) { deferred.await() }
+        if (!started) throw stalled()
+        withTimeoutOrNull(OPERATION_TIMEOUT_MS) { deferred.await() } ?: throw stalled()
     }
 
-    private suspend fun awaitRead(timeoutMs: Long): ByteArray {
-        val char = characteristic ?: throw QuestProtocolException("Not connected")
-        val activeGatt = gatt ?: throw QuestProtocolException("Not connected")
+    private suspend fun awaitRead(): ByteArray {
+        val char = characteristic ?: throw stalled()
+        val activeGatt = gatt ?: throw stalled()
         val deferred = CompletableDeferred<ByteArray>()
         readDeferred = deferred
-        if (!activeGatt.readCharacteristic(char)) {
-            throw QuestProtocolException("readCharacteristic returned false")
-        }
-        return withTimeout(timeoutMs) { deferred.await() }
+        if (!activeGatt.readCharacteristic(char)) throw stalled()
+        return withTimeoutOrNull(OPERATION_TIMEOUT_MS) { deferred.await() } ?: throw stalled()
     }
 
-    fun close() {
+    override fun close() {
         closed = true
+        linkUp = false
         runCatching { gatt?.disconnect() }
         runCatching { gatt?.close() }
         gatt = null
@@ -199,5 +221,7 @@ class QuestGatt(
 
     private companion object {
         const val POLL_DELAY_MS = 15L
+        const val CONNECT_TIMEOUT_MS = 10_000L
+        const val OPERATION_TIMEOUT_MS = 10_000L
     }
 }

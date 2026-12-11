@@ -17,17 +17,10 @@ class HeadsetRepository(context: Context) {
 
     private suspend fun primaryOf(address: String): String = links.find(address)?.primaryAddress ?: address
 
-    private fun sameSerial(first: String?, second: String?): Boolean {
-        val a = first?.trim()?.uppercase().orEmpty()
-        val b = second?.trim()?.uppercase().orEmpty()
-        if (a.length < MIN_SERIAL_LENGTH || b.length < MIN_SERIAL_LENGTH) return false
-        return a == b || a.startsWith(b) || b.startsWith(a) || a.endsWith(b) || b.endsWith(a)
-    }
-
     suspend fun linkToSavedBySerial(address: String, serial: String?): PairedHeadset? {
         if (serial.isNullOrBlank()) return null
         if (dao.findByAddress(primaryOf(address)) != null) return null
-        val saved = dao.getAll().firstOrNull { sameSerial(it.serial, serial) } ?: return null
+        val saved = dao.getAll().firstOrNull { SerialMatcher.matches(it.serial, serial) } ?: return null
         links.upsert(HeadsetLink(address, saved.address, System.currentTimeMillis()))
         return saved
     }
@@ -38,9 +31,9 @@ class HeadsetRepository(context: Context) {
         links.upsert(HeadsetLink(address, primary, System.currentTimeMillis()))
     }
 
-    suspend fun connectAddressFor(address: String): String {
+    suspend fun knownAddressesFor(address: String): Set<String> {
         val primary = primaryOf(address)
-        return links.latestFor(primary)?.address ?: address
+        return links.addressesFor(primary).toSet() + primary
     }
 
     suspend fun mergeDuplicatesBySerial(): Int {
@@ -48,7 +41,7 @@ class HeadsetRepository(context: Context) {
         val remaining = dao.getAll().filter { !it.serial.isNullOrBlank() }.toMutableList()
         while (remaining.isNotEmpty()) {
             val keep = remaining.removeAt(0)
-            val duplicates = remaining.filter { sameSerial(it.serial, keep.serial) }
+            val duplicates = remaining.filter { SerialMatcher.matches(it.serial, keep.serial) }
             remaining.removeAll(duplicates)
             for (other in duplicates) {
                 links.repoint(other.address, keep.address)
@@ -166,9 +159,5 @@ class HeadsetRepository(context: Context) {
         val primary = primaryOf(address)
         links.deleteFor(primary)
         dao.deleteByAddress(primary)
-    }
-
-    private companion object {
-        const val MIN_SERIAL_LENGTH = 6
     }
 }

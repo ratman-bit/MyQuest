@@ -17,15 +17,6 @@ object DeviceVisuals {
 
     fun isPhoto(model: QuestModel): Boolean = model != QuestModel.Unknown
 
-    fun accent(model: QuestModel): Color = when (model) {
-        QuestModel.Quest3S -> Color(0xFF00BFA5)
-        QuestModel.Quest3 -> Color(0xFF7C4DFF)
-        QuestModel.QuestPro -> Color(0xFF26418F)
-        QuestModel.Quest2 -> Color(0xFF5B8DEF)
-        QuestModel.Quest1 -> Color(0xFF8E24AA)
-        QuestModel.Unknown -> Color(0xFF6750A4)
-    }
-
     fun accentContainer(model: QuestModel): Color = when (model) {
         QuestModel.Quest3S -> Color(0xFFCCF3EC)
         QuestModel.Quest3 -> Color(0xFFE7DEFF)

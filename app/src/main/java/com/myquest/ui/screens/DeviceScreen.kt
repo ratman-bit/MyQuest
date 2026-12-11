@@ -12,19 +12,21 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Adb
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Cable
 import androidx.compose.material.icons.rounded.DeveloperMode
+import androidx.compose.material.icons.rounded.Gamepad
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.AlertDialog
@@ -32,6 +34,7 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -41,32 +44,32 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.myquest.protocol.setup.NuxState
 import com.myquest.protocol.setup.SetupMode
 import com.myquest.ui.MainViewModel
 import com.myquest.ui.Screen
+import com.myquest.ui.components.CopyableCommand
 import com.myquest.ui.components.HeadsetThumbnail
 import com.myquest.ui.components.InfoRow
 import com.myquest.ui.components.SectionCard
+import com.myquest.ui.components.SupportingText
 import com.myquest.ui.components.SwitchRow
 
 @Composable
 fun DeviceScreen(viewModel: MainViewModel, screen: Screen.Device) {
     val status = viewModel.deviceStatus
     val controls = viewModel.controls
+    val stage = NuxState.fromCode(status?.nuxStatusCode)
     var showPinDialog by remember { mutableStateOf(false) }
     var showWipeDialog by remember { mutableStateOf(false) }
-
-    LaunchedEffect(screen.address) { viewModel.refreshPinStatus() }
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -96,43 +99,56 @@ fun DeviceScreen(viewModel: MainViewModel, screen: Screen.Device) {
 
             SectionCard {
                 Text("Automatic setup", style = MaterialTheme.typography.titleLarge)
-                Text(
-                    "Finish setup and skip the new-user experience.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                SupportingText(
+                    if (status?.nuxCompleted == true) {
+                        "This headset has already finished its first-time setup. You can still run setup again."
+                    } else {
+                        "Sets the headset up from this phone: pairs it, keeps its firmware, adds an account and connects it to Wi-Fi."
+                    },
                 )
-                Spacer(Modifier.height(4.dp))
                 Button(
                     onClick = { viewModel.navigate(Screen.Setup(screen.address, screen.name, SetupMode.AnonymousAutomatic)) },
                     modifier = Modifier.fillMaxWidth(),
-                ) { Text("Anonymous setup") }
+                ) { Text("Set up without a Meta account") }
                 FilledTonalButton(
                     onClick = { viewModel.navigate(Screen.Setup(screen.address, screen.name, SetupMode.LoggedInAutomatic)) },
                     modifier = Modifier.fillMaxWidth(),
-                ) { Text("Logged-in setup") }
+                ) { Text("Set up with account tokens") }
+            }
+
+            SectionCard {
+                Text("Remote control", style = MaterialTheme.typography.titleLarge)
+                SupportingText(
+                    "Control the headset from this phone like a controller: buttons, thumbsticks, a pointer you aim by moving the phone, and a keyboard. This phone and the headset must be on the same Wi-Fi network.",
+                )
+                FilledTonalButton(
+                    onClick = { viewModel.navigate(Screen.Remote(screen.address, screen.name)) },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(Icons.Rounded.Gamepad, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Open remote")
+                }
             }
 
             SectionCard {
                 Text("Developer", style = MaterialTheme.typography.titleLarge)
                 SwitchRow(
                     title = "Developer mode",
-                    subtitle = "Allow sideloading and ADB",
-                    checked = controls.developerMode == true,
+                    subtitle = "USB debugging, for sideloading and ADB",
+                    checked = controls.developerAccess,
                     enabled = true,
-                    onCheckedChange = viewModel::setDeveloperMode,
+                    onCheckedChange = viewModel::setDeveloperAccess,
                     icon = Icons.Rounded.DeveloperMode,
                 )
+                if (!controls.developerAccess && stage != null && !stage.pastUpdateCheck) {
+                    SupportingText(
+                        "The headset keeps this locked until its first-time setup has passed the update check. Run automatic setup first, or use Force USB ADB below.",
+                    )
+                }
                 SwitchRow(
-                    title = "ADB",
-                    subtitle = "Android Debug Bridge over USB",
-                    checked = controls.adbEnabled == true,
-                    enabled = true,
-                    onCheckedChange = viewModel::setAdb,
-                    icon = Icons.Rounded.Adb,
-                )
-                SwitchRow(
-                    title = "MTP",
-                    subtitle = "File transfer over USB",
+                    title = "File transfer",
+                    subtitle = "Show the headset's storage on a computer over USB (MTP)",
                     checked = controls.mtpEnabled == true,
                     enabled = true,
                     onCheckedChange = viewModel::setMtp,
@@ -142,35 +158,36 @@ fun DeviceScreen(viewModel: MainViewModel, screen: Screen.Device) {
 
             SectionCard {
                 Text("Wireless ADB", style = MaterialTheme.typography.titleLarge)
-                Text(
-                    "Pair over Wi-Fi, then connect with adb.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                SupportingText(
+                    "Connect a computer over Wi-Fi without a cable. The headset and the computer have to be on the same network. Run the pair command first, then the connect command.",
                 )
-                OutlinedButton(onClick = { viewModel.loadAdbPairing() }, modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(
+                    onClick = { viewModel.loadAdbPairing() },
+                    enabled = !viewModel.adbPairingBusy,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
                     Icon(Icons.Rounded.Cable, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
-                    Text("Get pairing details")
+                    Text(if (viewModel.adbPairingBusy && viewModel.adbPairing == null) "Starting…" else "Get pairing commands")
                 }
                 viewModel.adbPairing?.let { pairing ->
-                    SelectionContainer {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            MonoCommand(pairing.pairCommand)
-                            pairing.connectCommand?.let { MonoCommand(it) }
-                        }
+                    val copied = { viewModel.snackbar = "Copied" }
+                    CopyableCommand(pairing.pairCommand, copied)
+                    pairing.connectCommand?.let { CopyableCommand(it, copied) }
+                }
+                if (viewModel.adbPortSearching) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        SupportingText("Finding the port for the connect command…")
                     }
                 }
-                viewModel.adbConnect?.connectCommand?.let { connect ->
-                    SelectionContainer { MonoCommand(connect) }
-                }
+                viewModel.adbPortNote?.let { SupportingText(it) }
             }
 
             SectionCard {
                 Text("Force USB ADB", style = MaterialTheme.typography.titleLarge)
-                Text(
-                    "Turns on USB debugging through wireless debugging, for when the ADB switch above is refused or gets switched back off. This phone and the headset must be on the same Wi-Fi network. A computer the headset has not seen before still has to be allowed on the headset or paired with Wireless ADB.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                SupportingText(
+                    "Turns on USB debugging through wireless debugging, for when the Developer mode switch is refused or gets switched back off. This phone and the headset must be on the same Wi-Fi network. A computer the headset has not seen before still has to be allowed on the headset or paired with Wireless ADB.",
                 )
                 Button(
                     onClick = { viewModel.forceUsbAdb() },
@@ -181,9 +198,31 @@ fun DeviceScreen(viewModel: MainViewModel, screen: Screen.Device) {
                     Spacer(Modifier.width(8.dp))
                     Text(if (viewModel.forceUsbBusy) "Working…" else "Force USB ADB")
                 }
-                viewModel.forceUsbMessage?.let {
-                    Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+                viewModel.forceUsbMessage?.let { SupportingText(it) }
+            }
+
+            SectionCard {
+                Text("System", style = MaterialTheme.typography.titleLarge)
+                SwitchRow(
+                    title = "Block system updates",
+                    subtitle = when (controls.otaEnabled) {
+                        false -> "The headset stays on its current firmware"
+                        true -> "The headset downloads updates when it is online"
+                        null -> "Could not read this setting"
+                    },
+                    checked = controls.otaEnabled == false,
+                    enabled = true,
+                    onCheckedChange = viewModel::setHeadsetUpdatesBlocked,
+                    icon = Icons.Rounded.SystemUpdate,
+                )
+                SwitchRow(
+                    title = "Send crash reports",
+                    subtitle = "Lets the headset upload crash reports to Meta",
+                    checked = controls.crashReportsEnabled == true,
+                    enabled = true,
+                    onCheckedChange = viewModel::setCrashReports,
+                    icon = Icons.Rounded.BugReport,
+                )
             }
 
             SectionCard {
@@ -199,19 +238,39 @@ fun DeviceScreen(viewModel: MainViewModel, screen: Screen.Device) {
                 OutlinedButton(onClick = { showPinDialog = true }, modifier = Modifier.fillMaxWidth()) {
                     Icon(Icons.Rounded.Lock, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
-                    Text(if (viewModel.devicePinStatus?.pinSet == true) "Change device PIN" else "Set device PIN")
+                    Text(if (viewModel.devicePinStatus?.pinSet == true) "Change headset PIN" else "Set headset PIN")
                 }
                 if (viewModel.devicePinStatus?.pinSet == true) {
                     OutlinedButton(onClick = { viewModel.removeDevicePin() }, modifier = Modifier.fillMaxWidth()) {
-                        Text("Remove device PIN")
+                        Text("Remove headset PIN")
                     }
                 }
             }
 
             SectionCard {
-                Text("Device", style = MaterialTheme.typography.titleLarge)
+                Text("Headset", style = MaterialTheme.typography.titleLarge)
+                InfoRow("Setup stage", stage?.label ?: "Unknown")
+                InfoRow(
+                    "Account",
+                    when {
+                        status == null -> "Unknown"
+                        status.horizonLoggedIn == true && status.horizonMetaLoggedIn == true -> "Signed in"
+                        status.horizonLoggedIn == true || status.horizonMetaLoggedIn == true -> "Incomplete"
+                        else -> "None"
+                    },
+                )
+                InfoRow(
+                    "Wi-Fi",
+                    when {
+                        status?.wifiConnected != true -> "Not connected"
+                        else -> viewModel.wifiStatus?.currentNetwork?.ssid?.takeIf { it.isNotBlank() } ?: "Connected"
+                    },
+                )
+                status?.wifiIpAddress?.takeIf { it.isNotBlank() }?.let { InfoRow("IP address", it) }
+                status?.serial?.takeIf { it.isNotBlank() }?.let { InfoRow("Serial", it) }
+                viewModel.firmwareBuild?.let { InfoRow("Build", it) }
                 OutlinedButton(onClick = { viewModel.refreshControls() }, modifier = Modifier.fillMaxWidth()) {
-                    Text("Refresh status")
+                    Text("Refresh")
                 }
                 OutlinedButton(
                     onClick = { showWipeDialog = true },
@@ -222,8 +281,6 @@ fun DeviceScreen(viewModel: MainViewModel, screen: Screen.Device) {
                     Spacer(Modifier.width(8.dp))
                     Text("Factory reset headset")
                 }
-                status?.serial?.let { InfoRow("Serial", it) }
-                status?.wifiIpAddress?.let { InfoRow("IP address", it) }
             }
         }
     }
@@ -231,6 +288,7 @@ fun DeviceScreen(viewModel: MainViewModel, screen: Screen.Device) {
     if (showPinDialog) {
         PinDialog(
             pinSet = viewModel.devicePinStatus?.pinSet == true,
+            problemFor = viewModel::pinProblem,
             onConfirm = { newPin, oldPin ->
                 viewModel.setDevicePin(newPin, oldPin)
                 showPinDialog = false
@@ -243,7 +301,7 @@ fun DeviceScreen(viewModel: MainViewModel, screen: Screen.Device) {
         AlertDialog(
             onDismissRequest = { showWipeDialog = false },
             title = { Text("Factory reset headset?") },
-            text = { Text("This erases all data on the headset and returns it to out-of-box setup. This cannot be undone.") },
+            text = { Text("This erases everything on the headset and returns it to its welcome screen. It cannot be undone.") },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -263,20 +321,32 @@ fun DeviceScreen(viewModel: MainViewModel, screen: Screen.Device) {
 }
 
 @Composable
-private fun PinDialog(pinSet: Boolean, onConfirm: (String, String) -> Unit, onDismiss: () -> Unit) {
+private fun PinDialog(
+    pinSet: Boolean,
+    problemFor: (String) -> String?,
+    onConfirm: (String, String) -> Unit,
+    onDismiss: () -> Unit,
+) {
     var newPin by remember { mutableStateOf("") }
     var oldPin by remember { mutableStateOf("") }
+    val problem = if (newPin.isEmpty()) null else problemFor(newPin)
+    val digits = KeyboardOptions(keyboardType = KeyboardType.NumberPassword)
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (pinSet) "Change device PIN" else "Set device PIN") },
+        title = { Text(if (pinSet) "Change headset PIN" else "Set headset PIN") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "The headset locks as soon as the PIN is saved. You then type the PIN inside the headset, which needs a controller.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
                 if (pinSet) {
                     OutlinedTextField(
                         value = oldPin,
                         onValueChange = { oldPin = it },
                         label = { Text("Current PIN") },
                         singleLine = true,
+                        keyboardOptions = digits,
                     )
                 }
                 OutlinedTextField(
@@ -284,10 +354,18 @@ private fun PinDialog(pinSet: Boolean, onConfirm: (String, String) -> Unit, onDi
                     onValueChange = { newPin = it },
                     label = { Text("New PIN") },
                     singleLine = true,
+                    isError = problem != null,
+                    supportingText = problem?.let { message -> { Text(message) } },
+                    keyboardOptions = digits,
                 )
             }
         },
-        confirmButton = { TextButton(onClick = { onConfirm(newPin, oldPin) }) { Text("Save") } },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirm(newPin, oldPin) },
+                enabled = newPin.isNotEmpty() && problem == null,
+            ) { Text("Save") }
+        },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }
@@ -300,27 +378,15 @@ private fun DeviceHeader(viewModel: MainViewModel) {
             HeadsetThumbnail(model = viewModel.model, size = 84)
             Column(modifier = Modifier.weight(1f)) {
                 Text(viewModel.model.displayName, style = MaterialTheme.typography.titleLarge)
-                viewModel.firmwareLabel?.let {
-                    Text(
-                        "Firmware $it",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                status?.batteryLevel?.let {
-                    Text(
-                        "Battery $it%",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+                viewModel.firmwareLabel?.let { SupportingText("Firmware $it") }
+                status?.batteryLevel?.let { SupportingText("Battery $it%") }
             }
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             StatusChip("Wi-Fi", status?.wifiConnected == true)
             StatusChip("Setup done", status?.nuxCompleted == true)
-            StatusChip("Dev mode", viewModel.controls.developerMode == true)
-            StatusChip("ADB", viewModel.controls.adbEnabled == true)
+            StatusChip("Developer mode", viewModel.controls.developerAccess)
+            StatusChip("Updates blocked", viewModel.controls.otaEnabled == false)
         }
     }
 }
@@ -343,15 +409,5 @@ private fun StatusChip(label: String, active: Boolean) {
                 MaterialTheme.colorScheme.onSurfaceVariant
             },
         ),
-    )
-}
-
-@Composable
-private fun MonoCommand(text: String) {
-    Text(
-        text,
-        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-        color = MaterialTheme.colorScheme.onSurface,
-        modifier = Modifier.fillMaxWidth(),
     )
 }

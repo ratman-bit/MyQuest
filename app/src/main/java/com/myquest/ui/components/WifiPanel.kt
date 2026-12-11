@@ -63,7 +63,7 @@ fun WifiNetworksCard(viewModel: MainViewModel, blockUpdatesFirst: Boolean) {
         }
         if (networks.isEmpty()) {
             Text(
-                "Tap scan to list the networks the headset can see.",
+                if (viewModel.wifiBusy) "Asking the headset for nearby networks…" else "Tap Scan to list the networks the headset can see.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -126,9 +126,6 @@ private fun NetworkRow(network: WifiNetworkMessage, enabled: Boolean, onClick: (
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(18.dp),
             )
-        }
-        network.signalLevel?.let {
-            Text("$it", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

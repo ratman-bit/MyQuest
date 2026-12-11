@@ -2,13 +2,13 @@ package com.myquest.protocol.profile
 
 import com.myquest.protocol.proto.BuildInfoResponse
 
-enum class QuestModel(val displayName: String, val imageKey: String) {
-    Quest1("Meta Quest", "quest1"),
-    Quest2("Meta Quest 2", "quest2"),
-    QuestPro("Meta Quest Pro", "quest_pro"),
-    Quest3("Meta Quest 3", "quest3"),
-    Quest3S("Meta Quest 3S", "quest3s"),
-    Unknown("Quest headset", "quest_generic");
+enum class QuestModel(val displayName: String) {
+    Quest1("Meta Quest"),
+    Quest2("Meta Quest 2"),
+    QuestPro("Meta Quest Pro"),
+    Quest3("Meta Quest 3"),
+    Quest3S("Meta Quest 3S"),
+    Unknown("Quest headset");
 
     companion object {
         fun identify(buildInfo: BuildInfoResponse?): QuestModel {

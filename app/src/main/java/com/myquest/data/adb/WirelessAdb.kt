@@ -3,12 +3,14 @@ package com.myquest.data.adb
 import android.content.Context
 import android.os.Build
 import io.github.muntashirakon.adb.AbsAdbConnectionManager
-import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
 import java.io.File
 import java.io.IOException
 import java.math.BigInteger
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.security.KeyFactory
 import java.security.KeyPairGenerator
 import java.security.PrivateKey
@@ -46,30 +48,72 @@ class WirelessAdb(private val context: Context) {
         override fun getDeviceName(): String = "MyQuest"
     }
 
+    suspend fun findConnectPort(host: String, pairingPort: Int): Int? = withContext(Dispatchers.IO) {
+        var fallback: Int? = null
+        var candidates = 0
+        for (range in PORT_RANGES) {
+            for (chunk in range.chunked(SCAN_PARALLELISM)) {
+                for (port in openPorts(host, chunk)) {
+                    if (port == pairingPort) continue
+                    if (speaksAdb(host, port)) return@withContext port
+                    candidates++
+                    fallback = port
+                }
+            }
+        }
+        fallback.takeIf { candidates == 1 }
+    }
+
+    suspend fun pairAndConnect(
+        host: String,
+        pairingPort: Int,
+        pairingCode: String,
+        knownConnectPort: Int?,
+        onProgress: suspend (String) -> Unit,
+    ): AdbSession = withContext(Dispatchers.IO) {
+        val (key, certificate) = identity()
+        val manager = Manager(key, certificate)
+        try {
+            report(onProgress, "Pairing with the headset over Wi-Fi")
+            val paired = try {
+                manager.pair(host, pairingPort, pairingCode)
+            } catch (error: Exception) {
+                throw IOException("Could not pair with the headset over Wi-Fi. This phone has to be on the same network as the headset.", error)
+            }
+            if (!paired) throw IOException("The headset refused the pairing code. Try again.")
+
+            report(onProgress, "Finding the headset's debugging port")
+            val port = connect(manager, host, knownConnectPort, pairingPort)
+                ?: throw IOException("Paired, but could not find the headset's debugging port. Try again.")
+            AdbSession(manager, host, port)
+        } catch (error: Throwable) {
+            runCatching { manager.close() }
+            throw error
+        }
+    }
+
+    suspend fun reconnect(host: String, port: Int): AdbSession? = withContext(Dispatchers.IO) {
+        val (key, certificate) = identity()
+        val manager = Manager(key, certificate)
+        if (tryConnect(manager, host, port)) {
+            AdbSession(manager, host, port)
+        } else {
+            runCatching { manager.close() }
+            null
+        }
+    }
+
     suspend fun enableUsbDebugging(
         host: String,
         pairingPort: Int,
         pairingCode: String,
         knownConnectPort: Int?,
         onProgress: suspend (String) -> Unit,
-    ): Boolean = withContext(Dispatchers.IO) {
-        val (key, certificate) = identity()
-        Manager(key, certificate).use { manager ->
-            report(onProgress, "Pairing with the headset over Wi-Fi")
-            val paired = try {
-                manager.pair(host, pairingPort, pairingCode)
-            } catch (error: Exception) {
-                throw IOException("Could not pair with the headset over Wi-Fi. Check that this phone is on the same network.", error)
-            }
-            if (!paired) throw IOException("The headset refused the pairing code")
-
-            report(onProgress, "Finding the headset's debugging port")
-            connect(manager, host, knownConnectPort, pairingPort)
-                ?: throw IOException("Paired, but could not find the headset's debugging port")
-
+    ): Boolean = pairAndConnect(host, pairingPort, pairingCode, knownConnectPort, onProgress).use { session ->
+        withContext(Dispatchers.IO) {
             report(onProgress, "Turning on USB debugging")
-            shell(manager, "settings put global adb_enabled 1")
-            shell(manager, "settings get global adb_enabled").trim() == "1"
+            session.shell("settings put global adb_enabled 1")
+            session.shell("settings get global adb_enabled").trim() == "1"
         }
     }
 
@@ -81,16 +125,17 @@ class WirelessAdb(private val context: Context) {
         if (knownPort != null && knownPort > 0 && tryConnect(manager, host, knownPort)) return knownPort
         for (range in PORT_RANGES) {
             for (chunk in range.chunked(SCAN_PARALLELISM)) {
-                val open = coroutineScope {
-                    chunk.map { port -> async(Dispatchers.IO) { port.takeIf { isOpen(host, it) } } }.awaitAll()
-                }.filterNotNull()
-                for (port in open) {
+                for (port in openPorts(host, chunk)) {
                     if (port != pairingPort && tryConnect(manager, host, port)) return port
                 }
             }
         }
         return null
     }
+
+    private suspend fun openPorts(host: String, ports: List<Int>): List<Int> = coroutineScope {
+        ports.map { port -> async(Dispatchers.IO) { port.takeIf { isOpen(host, it) } } }.awaitAll()
+    }.filterNotNull()
 
     private fun isOpen(host: String, port: Int): Boolean = try {
         Socket().use { socket ->
@@ -101,28 +146,43 @@ class WirelessAdb(private val context: Context) {
         false
     }
 
-    private fun tryConnect(manager: Manager, host: String, port: Int): Boolean = try {
-        manager.connect(host, port)
-    } catch (error: Exception) {
+    private fun speaksAdb(host: String, port: Int): Boolean = try {
+        Socket().use { socket ->
+            socket.connect(InetSocketAddress(host, port), PROBE_TIMEOUT_MS)
+            socket.soTimeout = PROBE_TIMEOUT_MS
+            socket.getOutputStream().apply {
+                write(connectMessage())
+                flush()
+            }
+            val header = ByteArray(ADB_HEADER_LENGTH)
+            DataInputStream(socket.getInputStream()).readFully(header)
+            val words = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN)
+            val command = words.getInt(0)
+            val magic = words.getInt(20)
+            (command xor magic) == -1 && command in ADB_GREETINGS
+        }
+    } catch (error: IOException) {
         false
     }
 
-    private fun shell(manager: Manager, command: String): String {
-        val output = ByteArrayOutputStream()
-        manager.openStream("shell:$command").use { stream ->
-            val input = stream.openInputStream()
-            val buffer = ByteArray(4096)
-            while (true) {
-                val read = try {
-                    input.read(buffer)
-                } catch (error: IOException) {
-                    -1
-                }
-                if (read <= 0) break
-                output.write(buffer, 0, read)
-            }
-        }
-        return output.toString(Charsets.UTF_8.name())
+    private fun connectMessage(): ByteArray {
+        val banner = "host::\u0000".toByteArray(Charsets.US_ASCII)
+        return ByteBuffer.allocate(ADB_HEADER_LENGTH + banner.size)
+            .order(ByteOrder.LITTLE_ENDIAN)
+            .putInt(ADB_CONNECT)
+            .putInt(ADB_VERSION)
+            .putInt(ADB_MAX_PAYLOAD)
+            .putInt(banner.size)
+            .putInt(banner.sumOf { it.toInt() and 0xff })
+            .putInt(ADB_CONNECT.inv())
+            .put(banner)
+            .array()
+    }
+
+    private fun tryConnect(manager: AbsAdbConnectionManager, host: String, port: Int): Boolean = try {
+        manager.connect(host, port)
+    } catch (error: Exception) {
+        false
     }
 
     private fun identity(): Pair<PrivateKey, Certificate> {
@@ -165,7 +225,15 @@ class WirelessAdb(private val context: Context) {
         const val CERTIFICATE_FILE = "wireless_adb_cert.der"
         const val CONNECT_TIMEOUT_SECONDS = 10L
         const val SCAN_TIMEOUT_MS = 300
+        const val PROBE_TIMEOUT_MS = 1_500
         const val SCAN_PARALLELISM = 256
+        const val ADB_HEADER_LENGTH = 24
+        const val ADB_CONNECT = 0x4e584e43
+        const val ADB_AUTH = 0x48545541
+        const val ADB_TLS = 0x534c5453
+        const val ADB_VERSION = 0x01000000
+        const val ADB_MAX_PAYLOAD = 4096
+        val ADB_GREETINGS = setOf(ADB_CONNECT, ADB_AUTH, ADB_TLS)
         const val ONE_DAY_MS = 86_400_000L
         const val CERTIFICATE_LIFETIME_MS = 3_650L * ONE_DAY_MS
         val PORT_RANGES = listOf(30_000..49_999, 1_024..29_999, 50_000..65_535)

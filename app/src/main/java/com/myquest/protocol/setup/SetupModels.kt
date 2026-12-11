@@ -3,7 +3,6 @@ package com.myquest.protocol.setup
 enum class SetupMode {
     AnonymousAutomatic,
     LoggedInAutomatic,
-    Manual,
 }
 
 data class SetupOptions(
@@ -13,12 +12,15 @@ data class SetupOptions(
     val oculusUserId: String? = null,
     val metaAccessToken: String? = null,
     val metaUserId: String? = null,
-    val anonymousToken: String = "0",
-    val anonymousUserId: String = "1",
+    val anonymousToken: String = DEFAULT_ANONYMOUS_TOKEN,
+    val anonymousUserId: String = DEFAULT_ANONYMOUS_USER_ID,
     val blockSystemUpdate: Boolean = true,
-    val acknowledgeSafetyWarning: Boolean = true,
-    val completeNux: Boolean = true,
-)
+) {
+    companion object {
+        const val DEFAULT_ANONYMOUS_TOKEN = "0"
+        const val DEFAULT_ANONYMOUS_USER_ID = "1"
+    }
+}
 
 enum class StepStatus {
     Running,
@@ -28,7 +30,7 @@ enum class StepStatus {
 }
 
 enum class NuxState(val code: Int, val label: String) {
-    NewDevice(0, "Waiting for update check"),
+    NewDevice(0, "Waiting for the update check"),
     OkayToReboot(1, "Ready to restart"),
     SafeMode(2, "Safe mode"),
     UpdateReady(3, "System update downloaded"),
@@ -38,6 +40,9 @@ enum class NuxState(val code: Int, val label: String) {
     NotifyEndpoint(7, "Finalizing"),
     Complete(8, "Complete"),
     WaitingForApps(9, "Waiting for app downloads");
+
+    val pastUpdateCheck: Boolean
+        get() = this == WaitingForApps || this == NotifyEndpoint || this == Complete
 
     companion object {
         fun fromCode(code: Int?): NuxState? = entries.firstOrNull { it.code == code }

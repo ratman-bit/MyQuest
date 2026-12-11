@@ -3,6 +3,8 @@
 package com.myquest.ui.screens
 
 import android.Manifest
+import android.bluetooth.BluetoothAdapter
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -27,6 +29,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -69,6 +72,10 @@ fun ScanScreen(viewModel: MainViewModel) {
         if (granted) viewModel.startScan()
     }
 
+    val bluetoothLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        viewModel.startScan()
+    }
+
     LaunchedEffect(Unit) {
         if (granted) viewModel.startScan() else launcher.launch(permissions)
     }
@@ -92,8 +99,23 @@ fun ScanScreen(viewModel: MainViewModel) {
             }
         }
 
+        val problem = viewModel.scanProblem
         if (!granted) {
             PermissionPrompt(onGrant = { launcher.launch(permissions) }, modifier = Modifier.weight(1f))
+        } else if (problem != null) {
+            val bluetoothOff = !viewModel.bluetoothEnabled
+            ProblemState(
+                message = problem,
+                actionLabel = if (bluetoothOff) "Turn on Bluetooth" else "Try again",
+                onAction = {
+                    if (bluetoothOff) {
+                        bluetoothLauncher.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
+                    } else {
+                        viewModel.startScan()
+                    }
+                },
+                modifier = Modifier.weight(1f),
+            )
         } else if (viewModel.scanResults.isEmpty()) {
             SearchingState(modifier = Modifier.weight(1f))
         } else {
@@ -104,8 +126,10 @@ fun ScanScreen(viewModel: MainViewModel) {
             ) {
                 items(viewModel.scanResults, key = { it.address }) { headset ->
                     val model = QuestModel.identifyByName(headset.name)
+                    val connecting = viewModel.connectingAddress == headset.address
                     ElevatedCard(
                         onClick = { viewModel.connect(headset.address, headset.name, headset.serial) },
+                        enabled = !viewModel.busy,
                         shape = MaterialTheme.shapes.large,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
@@ -124,21 +148,54 @@ fun ScanScreen(viewModel: MainViewModel) {
                                 )
                                 Text(
                                     (headset.serial?.let { "Serial $it" } ?: headset.address) +
-                                        if (linkBySerial && viewModel.isSaved(headset, savedHeadsets)) " · saved setup" else "",
+                                        if (linkBySerial && viewModel.isSaved(headset, savedHeadsets)) " · saved" else "",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
+                                if (connecting) {
+                                    Text(
+                                        viewModel.connectStage ?: "Connecting…",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
                             }
                             Text(
-                                "${headset.rssi} dBm",
+                                signalLabel(headset.rssi),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                        }
+                        if (connecting) {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                         }
                     }
                 }
             }
         }
+    }
+}
+
+private fun signalLabel(rssi: Int): String = when {
+    rssi >= -60 -> "Strong signal"
+    rssi >= -75 -> "Good signal"
+    else -> "Weak signal"
+}
+
+@Composable
+private fun ProblemState(message: String, actionLabel: String, onAction: () -> Unit, modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Icon(Icons.Rounded.Bluetooth, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+        Spacer(Modifier.height(16.dp))
+        Text(message, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(24.dp))
+        Button(onClick = onAction) { Text(actionLabel) }
     }
 }
 
@@ -180,7 +237,7 @@ private fun SearchingState(modifier: Modifier = Modifier) {
         Text("Searching for headsets…", style = MaterialTheme.typography.bodyLarge)
         Spacer(Modifier.height(8.dp))
         Text(
-            "Make sure your Quest is powered on and nearby.",
+            "Turn your Quest on and keep it close. A headset that is asleep does not show up; press its power button once.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
