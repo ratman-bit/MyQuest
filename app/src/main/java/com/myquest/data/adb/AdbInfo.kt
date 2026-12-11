@@ -5,14 +5,14 @@ import com.myquest.protocol.proto.AdbStatusResponse
 
 data class AdbPairingInstructions(
     val pairCommand: String,
-    val connectCommand: String,
+    val connectCommand: String?,
 ) {
     companion object {
         fun from(info: AdbPairingInfoResponse): AdbPairingInstructions? {
-            if (!info.isComplete) return null
+            if (!info.canPair) return null
             return AdbPairingInstructions(
                 pairCommand = "adb pair ${info.host}:${info.pairingPort} ${info.pairingCode}",
-                connectCommand = "adb connect ${info.host}:${info.connectPort}",
+                connectCommand = info.connectPort?.takeIf { it > 0 }?.let { "adb connect ${info.host}:$it" },
             )
         }
     }

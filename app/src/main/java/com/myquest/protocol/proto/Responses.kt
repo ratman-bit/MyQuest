@@ -55,8 +55,8 @@ data class AdbPairingInfoResponse(
     val pairingCode: String?,
     val connectPort: Int?,
 ) {
-    val isComplete: Boolean
-        get() = host != null && pairingPort != null && pairingCode != null && connectPort != null
+    val canPair: Boolean
+        get() = !host.isNullOrBlank() && (pairingPort ?: 0) > 0 && !pairingCode.isNullOrBlank()
 
     companion object {
         fun decode(data: ByteArray): AdbPairingInfoResponse {
@@ -216,20 +216,20 @@ data class OtaStatusResponse(
 
 data class WifiScanResponse(
     val networks: List<WifiNetworkMessage>,
-    val statusMessage: String?,
+    val deviceMacAddress: String?,
 ) {
     companion object {
         fun decode(data: ByteArray): WifiScanResponse {
             val networks = mutableListOf<WifiNetworkMessage>()
-            var statusMessage: String? = null
+            var deviceMacAddress: String? = null
             decodeFields(data) { field, _, reader ->
                 when (field) {
                     1 -> { networks.add(WifiNetworkMessage.decode(reader.readBytes())); true }
-                    2 -> { statusMessage = reader.readString(); true }
+                    2 -> { deviceMacAddress = reader.readString(); true }
                     else -> false
                 }
             }
-            return WifiScanResponse(networks, statusMessage)
+            return WifiScanResponse(networks, deviceMacAddress)
         }
     }
 }

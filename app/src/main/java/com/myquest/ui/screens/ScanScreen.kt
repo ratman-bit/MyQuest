@@ -30,6 +30,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -55,6 +56,8 @@ private fun requiredPermissions(): Array<String> =
 
 @Composable
 fun ScanScreen(viewModel: MainViewModel) {
+    val savedHeadsets by viewModel.savedHeadsets.collectAsState()
+    val linkBySerial by viewModel.linkBySerial.collectAsState()
     val context = LocalContext.current
     val permissions = remember { requiredPermissions() }
     var granted by remember {
@@ -102,7 +105,7 @@ fun ScanScreen(viewModel: MainViewModel) {
                 items(viewModel.scanResults, key = { it.address }) { headset ->
                     val model = QuestModel.identifyByName(headset.name)
                     ElevatedCard(
-                        onClick = { viewModel.connect(headset.address, headset.name) },
+                        onClick = { viewModel.connect(headset.address, headset.name, headset.serial) },
                         shape = MaterialTheme.shapes.large,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
@@ -120,7 +123,8 @@ fun ScanScreen(viewModel: MainViewModel) {
                                     style = MaterialTheme.typography.titleMedium,
                                 )
                                 Text(
-                                    headset.serial?.let { "Serial $it" } ?: headset.address,
+                                    (headset.serial?.let { "Serial $it" } ?: headset.address) +
+                                        if (linkBySerial && viewModel.isSaved(headset, savedHeadsets)) " · saved setup" else "",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )

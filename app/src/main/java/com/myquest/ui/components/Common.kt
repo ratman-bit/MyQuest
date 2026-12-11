@@ -30,17 +30,18 @@ import com.myquest.ui.DeviceVisuals
 
 @Composable
 fun HeadsetThumbnail(model: QuestModel, size: Int, modifier: Modifier = Modifier) {
+    val photo = DeviceVisuals.isPhoto(model)
     Box(
         modifier = modifier
             .size(size.dp)
             .clip(RoundedCornerShape((size / 3.5f).dp))
-            .background(DeviceVisuals.accentContainer(model)),
+            .background(if (photo) Color.White else DeviceVisuals.accentContainer(model)),
         contentAlignment = Alignment.Center,
     ) {
         Image(
             painter = painterResource(DeviceVisuals.drawable(model)),
             contentDescription = model.displayName,
-            modifier = Modifier.size((size * 0.78f).dp),
+            modifier = Modifier.size((size * if (photo) 1f else 0.78f).dp),
         )
     }
 }

@@ -98,10 +98,22 @@ class QuestGatt(
         withTimeout(timeoutMs) { deferred.await() }
     }
 
-    suspend fun transact(packet: ByteArray, timeoutMs: Long = 15_000L): ByteArray = transactionMutex.withLock {
+    suspend fun transact(
+        packet: ByteArray,
+        timeoutMs: Long = 15_000L,
+        responseBudgetMs: Long = BleConstants.RESPONSE_BUDGET_MS,
+    ): ByteArray = transactionMutex.withLock {
         if (closed) throw QuestDisconnectedException()
         writeAll(packet, timeoutMs)
-        readAll(timeoutMs)
+        readAll(timeoutMs, responseBudgetMs)
+    }
+
+    suspend fun receive(
+        timeoutMs: Long = 15_000L,
+        responseBudgetMs: Long = BleConstants.RESPONSE_BUDGET_MS,
+    ): ByteArray = transactionMutex.withLock {
+        if (closed) throw QuestDisconnectedException()
+        readAll(timeoutMs, responseBudgetMs)
     }
 
     private suspend fun writeAll(packet: ByteArray, timeoutMs: Long) {
@@ -121,10 +133,10 @@ class QuestGatt(
         }
     }
 
-    private suspend fun readAll(timeoutMs: Long): ByteArray {
+    private suspend fun readAll(timeoutMs: Long, responseBudgetMs: Long): ByteArray {
         val incoming = ByteArrayOutputStream()
         var expectedSequence = 0
-        val idleDeadline = System.nanoTime() + IDLE_BUDGET_NANOS
+        val idleDeadline = System.nanoTime() + responseBudgetMs * 1_000_000L
         while (true) {
             val value = awaitRead(timeoutMs)
             val notReady = (value.size == 1 && (value[0].toInt() and 0xff) == 0xff) ||
@@ -187,6 +199,5 @@ class QuestGatt(
 
     private companion object {
         const val POLL_DELAY_MS = 15L
-        const val IDLE_BUDGET_NANOS = 30_000_000_000L
     }
 }

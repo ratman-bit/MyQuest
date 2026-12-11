@@ -20,7 +20,7 @@ data class FirmwareVersion(
     val majorVersion: Int?,
 ) {
     val label: String
-        get() = majorVersion?.let { "v$it" } ?: release ?: incremental ?: "unknown"
+        get() = majorVersion?.let { "v$it" } ?: incremental?.let { "build $it" } ?: release ?: "unknown"
 
     companion object {
         private val versionRegex = Regex("""\bv?(\d{2,3})\b""")
@@ -29,8 +29,6 @@ data class FirmwareVersion(
             val sources = listOfNotNull(
                 buildInfo?.versionIncremental,
                 buildInfo?.display,
-                buildInfo?.fingerprint,
-                buildInfo?.versionRelease,
             )
             var major: Int? = null
             for (source in sources) {

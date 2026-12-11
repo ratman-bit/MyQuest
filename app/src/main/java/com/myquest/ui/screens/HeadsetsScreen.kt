@@ -75,7 +75,7 @@ fun HeadsetsScreen(viewModel: MainViewModel) {
                             name = headset.name ?: headset.model,
                             model = runCatching { QuestModel.valueOf(headset.model) }.getOrDefault(QuestModel.Unknown),
                             firmwareLabel = headset.firmwareLabel,
-                            onConnect = { viewModel.connect(headset.address, headset.name) },
+                            onConnect = { viewModel.connectSaved(headset) },
                             onCredentials = { viewModel.navigate(Screen.Credentials(headset.address, headset.name)) },
                             onForget = { viewModel.forget(headset.address) },
                         )

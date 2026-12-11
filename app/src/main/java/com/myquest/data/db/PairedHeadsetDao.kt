@@ -12,6 +12,9 @@ interface PairedHeadsetDao {
     @Query("SELECT * FROM paired_headsets ORDER BY lastConnectedEpochMs DESC")
     fun observeAll(): Flow<List<PairedHeadset>>
 
+    @Query("SELECT * FROM paired_headsets ORDER BY lastConnectedEpochMs DESC")
+    suspend fun getAll(): List<PairedHeadset>
+
     @Query("SELECT * FROM paired_headsets WHERE address = :address LIMIT 1")
     suspend fun findByAddress(address: String): PairedHeadset?
 

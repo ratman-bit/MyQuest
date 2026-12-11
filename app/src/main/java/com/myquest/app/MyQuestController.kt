@@ -19,6 +19,7 @@ import com.myquest.protocol.setup.SetupOrchestrator
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 
 class MyQuestController(
     private val context: Context,
@@ -52,9 +53,14 @@ class MyQuestController(
         name: String?,
         providedDeviceKey: ByteArray? = null,
         providedPin: String? = null,
+        serial: String? = null,
     ): QuestClient {
         disconnect()
         _connectionState.value = ConnectionState.Connecting(address)
+        if (settings.linkBySerial.first()) {
+            repository.mergeDuplicatesBySerial()
+            repository.linkToSavedBySerial(address, serial)
+        }
         val stored = repository.find(address)
         val connectKey = providedDeviceKey ?: stored?.let { repository.deviceKeyFor(address) }
         val pin = providedPin ?: stored?.devicePin
@@ -74,7 +80,7 @@ class MyQuestController(
             val build = runCatching { connected.buildInfo() }.getOrNull()
             val status = runCatching { connected.deviceStatus() }.getOrNull()
             val resolvedProfile = FirmwareProfile.resolve(build)
-            val serial = build?.serial ?: status?.serial
+            val reportedSerial = build?.serial ?: status?.serial ?: serial
 
             if (stored == null) {
                 val newKey = providedDeviceKey ?: repository.generateDeviceKey()
@@ -84,10 +90,12 @@ class MyQuestController(
                 address = address,
                 name = name,
                 model = resolvedProfile.model,
-                serial = serial,
+                serial = reportedSerial,
                 certificateHash = connected.serverCertificateHash,
                 firmwareLabel = resolvedProfile.version.label,
             )
+
+            repository.markUsed(address)
 
             client = connected
             profile = resolvedProfile
@@ -105,6 +113,12 @@ class MyQuestController(
         val activeClient = client ?: error("Not connected")
         val activeProfile = profile ?: error("Not connected")
         return orchestrator.execute(activeClient, activeProfile, options)
+    }
+
+    suspend fun signInOnce(options: SetupOptions) {
+        val activeClient = client ?: error("Not connected")
+        val activeProfile = profile ?: error("Not connected")
+        orchestrator.signInOnce(activeClient, activeProfile, options)
     }
 
     suspend fun deviceKeyFor(address: String): ByteArray? = repository.deviceKeyFor(address)

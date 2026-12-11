@@ -10,4 +10,5 @@ object BleConstants {
 
     const val CHUNK_DATA_SIZE = 18
     const val FINAL_CHUNK_FLAG = 0x80
+    const val RESPONSE_BUDGET_MS = 30_000L
 }

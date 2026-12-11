@@ -6,11 +6,14 @@ import androidx.lifecycle.viewModelScope
 import com.myquest.app.ServiceLocator
 import com.myquest.data.adb.AdbConnectInstructions
 import com.myquest.data.adb.AdbPairingInstructions
+import com.myquest.data.adb.WirelessAdb
 import com.myquest.data.db.PairedHeadset
 import com.myquest.protocol.ble.DiscoveredHeadset
 import com.myquest.protocol.client.QuestAuthenticationException
 import com.myquest.protocol.client.QuestClient
 import com.myquest.protocol.client.QuestRequestException
+import com.myquest.protocol.command.RequestError
+import com.myquest.protocol.command.WifiAuth
 import com.myquest.protocol.profile.QuestModel
 import com.myquest.protocol.proto.DevicePinStatusResponse
 import com.myquest.protocol.proto.DeviceStatusResponse
@@ -47,6 +50,9 @@ data class DeviceControls(
     val crashReportsEnabled: Boolean? = null,
 )
 
+private const val PAIRING_POLLS = 15
+private const val PAIRING_POLLS_WITHOUT_CONNECT_PORT = 6
+
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val controller = ServiceLocator.controller(application)
@@ -57,6 +63,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val scanOnlyQuests = controller.settings.scanOnlyQuests
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
     val dynamicColor = controller.settings.dynamicColor
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
+    val linkBySerial = controller.settings.linkBySerial
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
 
     var backStack by mutableStateOf<List<Screen>>(listOf(Screen.Home))
@@ -90,6 +98,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         private set
     var setupFinished by mutableStateOf<Boolean?>(null)
         private set
+    var setupSummary by mutableStateOf<String?>(null)
+        private set
 
     var connectedAddress by mutableStateOf<String?>(null)
         private set
@@ -98,6 +108,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     var wifiNetworks by mutableStateOf<List<WifiNetworkMessage>>(emptyList())
         private set
     var wifiBusy by mutableStateOf(false)
+        private set
+    var wifiConnecting by mutableStateOf<String?>(null)
+        private set
+    var wifiMessage by mutableStateOf<String?>(null)
+        private set
+    var headsetUpdatesEnabled by mutableStateOf<Boolean?>(null)
         private set
     var devicePinStatus by mutableStateOf<DevicePinStatusResponse?>(null)
         private set
@@ -134,8 +150,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val onlyQuests = scanOnlyQuests.value
                 val seen = linkedMapOf<String, DiscoveredHeadset>()
                 controller.scan(onlyQuests).collect { headset ->
-                    seen[headset.address] = headset
-                    scanResults = seen.values.sortedByDescending { it.rssi }
+                    val previous = seen[headset.address]
+                    seen[headset.address] = headset.copy(
+                        serial = headset.serial ?: previous?.serial,
+                        name = headset.name ?: previous?.name,
+                    )
+                    scanResults = seen.values.sortedWith(
+                        compareBy<DiscoveredHeadset>({ it.serial == null }, { it.serial.orEmpty() }, { it.address }),
+                    )
                 }
             } catch (error: Throwable) {
                 snackbar = error.message ?: "Scan failed"
@@ -150,7 +172,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         scanning = false
     }
 
-    fun connect(address: String, name: String?) = doConnect(address, name, null, null)
+    fun connect(address: String, name: String?, serial: String? = null) =
+        doConnect(address, name, null, null, serial)
+
+    fun connectSaved(headset: PairedHeadset) {
+        viewModelScope.launch {
+            val address = controller.repository.connectAddressFor(headset.address)
+            doConnect(address, headset.name, null, null, headset.serial)
+        }
+    }
+
+    fun isSaved(headset: DiscoveredHeadset, saved: List<PairedHeadset>): Boolean {
+        val serial = headset.serial?.trim()?.uppercase()
+        return saved.any { record ->
+            record.address == headset.address ||
+                (serial != null && serial.length >= 6 && record.serial?.trim()?.uppercase() == serial)
+        }
+    }
 
     fun connectWithCredentials(address: String, name: String?, deviceKeyHex: String, pin: String) {
         val trimmedKey = deviceKeyHex.trim()
@@ -171,13 +209,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun doConnect(address: String, name: String?, deviceKey: ByteArray?, pin: String?) {
+    private fun doConnect(address: String, name: String?, deviceKey: ByteArray?, pin: String?, serial: String? = null) {
         if (busy) return
         busy = true
         stopScan()
         viewModelScope.launch {
             try {
-                controller.connect(address, name, deviceKey, pin)
+                controller.connect(address, name, deviceKey, pin, serial)
                 connectedAddress = address
                 model = controller.profile?.model ?: QuestModel.Unknown
                 firmwareLabel = controller.profile?.version?.label
@@ -270,32 +308,91 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         controls = controls.copy(crashReportsEnabled = runCatching { it.crashReportsEnabled() }.getOrNull() ?: enabled)
     }
 
+    private suspend fun fetchAdbPairing(client: QuestClient): AdbPairingInstructions? {
+        if (controls.adbEnabled != true) {
+            runCatching { client.setAdbEnabled(true) }
+        }
+        var info = client.adbPairingInfo()
+        var attempts = 0
+        while ((!info.canPair || (info.connectPort ?: 0) == 0) && attempts < PAIRING_POLLS) {
+            kotlinx.coroutines.delay(1_000L)
+            info = runCatching { client.adbPairingDetails() }.getOrNull() ?: info
+            attempts++
+            if (info.canPair && attempts >= PAIRING_POLLS_WITHOUT_CONNECT_PORT) break
+        }
+        return AdbPairingInstructions.from(info)
+    }
+
+    private val wirelessAdb = WirelessAdb(application)
+
+    var forceUsbBusy by mutableStateOf(false)
+        private set
+    var forceUsbMessage by mutableStateOf<String?>(null)
+        private set
+
+    fun forceUsbAdb() {
+        val client = controller.client ?: return
+        if (forceUsbBusy) return
+        forceUsbBusy = true
+        forceUsbMessage = "Starting wireless debugging on the headset"
+        viewModelScope.launch {
+            try {
+                var info = client.adbPairingInfo()
+                var attempts = 0
+                while (!info.canPair && attempts < PAIRING_POLLS) {
+                    kotlinx.coroutines.delay(1_000L)
+                    info = runCatching { client.adbPairingDetails() }.getOrNull() ?: info
+                    attempts++
+                }
+                val host = info.host
+                val port = info.pairingPort
+                val code = info.pairingCode
+                if (!info.canPair || host == null || port == null || code == null) {
+                    forceUsbMessage = "The headset did not start wireless debugging. It must be on Wi-Fi."
+                    return@launch
+                }
+                val enabled = wirelessAdb.enableUsbDebugging(host, port, code, info.connectPort) { forceUsbMessage = it }
+                forceUsbMessage = if (enabled) {
+                    "USB debugging is on. Plug the headset into a computer."
+                } else {
+                    "The headset did not keep the setting"
+                }
+                refreshControls()
+            } catch (error: Throwable) {
+                forceUsbMessage = error.message ?: "Could not turn on USB debugging"
+            } finally {
+                forceUsbBusy = false
+            }
+        }
+    }
+
     fun loadAdbPairing() = withClient {
-        if (controls.adbEnabled != true) it.setAdbEnabled(true)
-        val info = it.adbPairingInfo()
-        adbPairing = AdbPairingInstructions.from(info)
-        adbConnect = AdbConnectInstructions.from(it.adbStatus())
-        if (adbPairing == null && adbConnect?.connectCommand == null) {
+        adbPairing = fetchAdbPairing(it)
+        adbConnect = null
+        if (adbPairing == null) {
             snackbar = "Headset did not return pairing details"
         }
     }
 
-    fun reboot() = withClient {
+    fun factoryReset() = withClient {
         val pin = connectedAddress?.let { address -> controller.repository.devicePinFor(address) }
-        it.reboot(pin)
-        snackbar = "Reboot command sent"
+        it.wipeData(pin)
+        snackbar = "Factory reset command sent"
     }
 
     fun runSetup(mode: SetupMode, options: SetupOptions) {
         if (setupRunning) return
         setupEvents = emptyList()
         setupFinished = null
+        setupSummary = null
+        lastSetupOptions = options
         setupRunning = true
         viewModelScope.launch {
             try {
                 controller.runSetup(options).collect { event ->
                     setupEvents = setupEvents + event
                     if (event is SetupEvent.Completed) {
+                        setupSummary = event.summary
                         setupFinished = event.success
                         setupRunning = false
                         refreshControls()
@@ -309,6 +406,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private var lastSetupOptions: SetupOptions? = null
+    var signingIn by mutableStateOf(false)
+        private set
+
+    fun signHeadsetIn() {
+        val options = lastSetupOptions ?: return
+        if (signingIn) return
+        signingIn = true
+        viewModelScope.launch {
+            snackbar = try {
+                controller.signInOnce(options)
+                "Account sent to the headset"
+            } catch (error: Throwable) {
+                error.message ?: "Could not send the account"
+            }
+            signingIn = false
+        }
+    }
+
     suspend fun buildSetupOptions(
         address: String,
         mode: SetupMode,
@@ -317,20 +433,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         metaToken: String?,
         metaUserId: String?,
         anonymousToken: String,
-        disableGuardian: Boolean,
-        writeDeviceKey: Boolean,
+        anonymousUserId: String,
+        blockSystemUpdate: Boolean,
     ): SetupOptions {
         val key = controller.deviceKeyFor(address)
         return SetupOptions(
             mode = mode,
             deviceKey = key,
-            writeDeviceKey = writeDeviceKey && key != null,
             oculusAccessToken = oculusToken?.takeIf { it.isNotBlank() },
             oculusUserId = oculusUserId?.takeIf { it.isNotBlank() },
             metaAccessToken = metaToken?.takeIf { it.isNotBlank() },
             metaUserId = metaUserId?.takeIf { it.isNotBlank() },
             anonymousToken = anonymousToken.ifBlank { "0" },
-            disableGuardian = disableGuardian,
+            anonymousUserId = anonymousUserId.ifBlank { "1" },
+            blockSystemUpdate = blockSystemUpdate,
         )
     }
 
@@ -339,6 +455,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         wifiBusy = true
         viewModelScope.launch {
             wifiStatus = runCatching { client.wifiStatus() }.getOrNull()
+            deviceStatus = controller.refreshStatus() ?: deviceStatus
             wifiBusy = false
         }
     }
@@ -348,19 +465,82 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         wifiBusy = true
         viewModelScope.launch {
             try {
+                if (wifiStatus?.enabled == false) {
+                    if (updateBlockRequested && headsetUpdatesEnabled != false) {
+                        applyUpdateSwitch(client, enabled = false)
+                    }
+                    client.wifiEnable()
+                    wifiStatus = runCatching { client.wifiStatus() }.getOrNull()
+                }
                 wifiNetworks = client.wifiScan().networks
+                wifiMessage = null
+            } catch (error: QuestRequestException) {
+                wifiMessage = error.details ?: error.message
             } catch (error: Throwable) {
-                snackbar = error.message ?: "Wi-Fi scan failed"
+                wifiMessage = error.message ?: "Wi-Fi scan failed"
             } finally {
                 wifiBusy = false
             }
         }
     }
 
-    fun connectWifi(ssid: String, password: String?) = withClient {
-        it.wifiConnect(WifiConnectionRequest(ssid = ssid, password = password?.takeIf { p -> p.isNotBlank() }))
-        snackbar = "Connecting to $ssid"
-        wifiStatus = runCatching { it.wifiStatus() }.getOrNull()
+    private var updateBlockRequested = false
+
+    fun setHeadsetUpdatesBlocked(blocked: Boolean) {
+        val client = controller.client ?: return
+        updateBlockRequested = blocked
+        viewModelScope.launch { applyUpdateSwitch(client, enabled = !blocked) }
+    }
+
+    private suspend fun applyUpdateSwitch(client: QuestClient, enabled: Boolean): Boolean {
+        runCatching { client.setOtaUpdatesEnabled(enabled) }
+        val actual = runCatching { client.otaUpdatesEnabled() }.getOrNull()
+        headsetUpdatesEnabled = actual
+        return actual == enabled
+    }
+
+    fun connectWifi(network: WifiNetworkMessage, password: String?, blockUpdatesFirst: Boolean) {
+        val client = controller.client ?: return
+        val ssid = network.ssid ?: return
+        if (wifiConnecting != null) return
+        wifiConnecting = ssid
+        wifiMessage = null
+        viewModelScope.launch {
+            val secret = password?.takeIf { it.isNotBlank() }
+            val offered = network.capabilities
+            if (blockUpdatesFirst && !applyUpdateSwitch(client, enabled = false)) {
+                wifiMessage = "Could not confirm that system updates are off, so the headset was not connected to Wi-Fi"
+                wifiConnecting = null
+                return@launch
+            }
+            if (WifiAuth.EAP in offered) {
+                wifiMessage = "$ssid is an enterprise network (username and password), which is not supported yet"
+                wifiConnecting = null
+                return@launch
+            }
+            val auth = when {
+                WifiAuth.WPA in offered -> WifiAuth.WPA
+                WifiAuth.WEP in offered -> WifiAuth.WEP
+                secret != null -> WifiAuth.WPA
+                else -> WifiAuth.NONE
+            }
+            try {
+                client.wifiConnect(WifiConnectionRequest(ssid = ssid, password = secret, authenticationType = auth))
+                wifiMessage = "Headset connected to $ssid"
+            } catch (error: QuestRequestException) {
+                wifiMessage = if (error.errorCode == RequestError.WIFI_NO_INTERNET) {
+                    "Headset joined $ssid but cannot reach Meta's servers"
+                } else {
+                    error.details ?: error.message
+                }
+            } catch (error: Throwable) {
+                wifiMessage = error.message ?: "Could not connect"
+            } finally {
+                wifiStatus = runCatching { client.wifiStatus() }.getOrNull()
+                deviceStatus = controller.refreshStatus() ?: deviceStatus
+                wifiConnecting = null
+            }
+        }
     }
 
     fun connectStoredWifi(ssid: String) = withClient {
@@ -425,6 +605,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setScanOnlyQuests(value: Boolean) {
         viewModelScope.launch { controller.settings.setScanOnlyQuests(value) }
+    }
+
+    fun setLinkBySerial(value: Boolean) {
+        viewModelScope.launch {
+            controller.settings.setLinkBySerial(value)
+            if (value) controller.repository.mergeDuplicatesBySerial()
+        }
     }
 
     fun setDynamicColor(value: Boolean) {

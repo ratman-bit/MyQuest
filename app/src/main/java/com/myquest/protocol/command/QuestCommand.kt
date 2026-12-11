@@ -30,7 +30,7 @@ enum class QuestCommand(val code: Int) {
     PinUnlock(4004),
     RemoveDevicePin(4006),
 
-    Reboot(5001),
+    WipeData(5001),
     OtaStatus(5005),
 
     SetDeveloperMode(6001),
@@ -78,6 +78,24 @@ enum class QuestCommand(val code: Int) {
 
 object MessageType {
     const val REQUEST = 1
+}
+
+object WifiAuth {
+    const val NONE = 1
+    const val EAP = 2
+    const val WPA = 3
+    const val WEP = 4
+}
+
+object WifiReachability {
+    const val OK = 1
+    const val SERVERS_UNREACHABLE = 2
+    const val INTERNET_UNREACHABLE = 3
+    const val ROUTER_UNREACHABLE = 4
+}
+
+object RequestError {
+    const val WIFI_NO_INTERNET = 16
 }
 
 object ResponseStatus {

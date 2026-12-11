@@ -2,7 +2,6 @@
 
 package com.myquest.ui.screens
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -13,14 +12,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.Wifi
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -33,15 +28,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.myquest.protocol.proto.WifiNetworkMessage
+import com.myquest.protocol.command.WifiReachability
 import com.myquest.ui.MainViewModel
 import com.myquest.ui.Screen
 import com.myquest.ui.components.InfoRow
 import com.myquest.ui.components.SectionCard
+import com.myquest.ui.components.WifiNetworksCard
 
 @Composable
 fun WifiScreen(viewModel: MainViewModel, screen: Screen.Wifi) {
-    var passwordFor by remember { mutableStateOf<String?>(null) }
+    var blockUpdates by remember { mutableStateOf(true) }
 
     LaunchedEffect(screen.address) { viewModel.refreshWifi() }
 
@@ -77,25 +73,17 @@ fun WifiScreen(viewModel: MainViewModel, screen: Screen.Wifi) {
                 }
                 status?.currentNetwork?.ssid?.let { InfoRow("Connected", it) }
                 status?.reachability?.let { InfoRow("Reachability", reachabilityLabel(it)) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "Turn off system updates before connecting",
+                        style = MaterialTheme.typography.bodyLarge,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Switch(checked = blockUpdates, onCheckedChange = { blockUpdates = it })
+                }
             }
 
-            SectionCard {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Networks", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                    OutlinedButton(onClick = { viewModel.scanWifi() }) { Text("Scan") }
-                }
-                if (viewModel.wifiNetworks.isEmpty()) {
-                    Text(
-                        "Tap scan to list nearby networks.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                } else {
-                    viewModel.wifiNetworks.forEach { network ->
-                        NetworkRow(network) { network.ssid?.let { passwordFor = it } }
-                    }
-                }
-            }
+            WifiNetworksCard(viewModel, blockUpdatesFirst = blockUpdates)
 
             val stored = status?.storedNetworks.orEmpty()
             if (stored.isNotEmpty()) {
@@ -114,59 +102,12 @@ fun WifiScreen(viewModel: MainViewModel, screen: Screen.Wifi) {
             }
         }
     }
-
-    passwordFor?.let { ssid ->
-        var password by remember(ssid) { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { passwordFor = null },
-            title = { Text(ssid) },
-            text = {
-                OutlinedTextField(
-                    value = password,
-                    onValueChange = { password = it },
-                    label = { Text("Password") },
-                    singleLine = true,
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    viewModel.connectWifi(ssid, password)
-                    passwordFor = null
-                }) { Text("Connect") }
-            },
-            dismissButton = {
-                TextButton(onClick = { passwordFor = null }) { Text("Cancel") }
-            },
-        )
-    }
-}
-
-@Composable
-private fun NetworkRow(network: WifiNetworkMessage, onClick: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(Icons.Rounded.Wifi, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-        Text(
-            network.ssid ?: "Hidden network",
-            style = MaterialTheme.typography.bodyLarge,
-            modifier = Modifier
-                .weight(1f)
-                .padding(start = 12.dp),
-        )
-        network.signalLevel?.let {
-            Text("$it", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
 }
 
 private fun reachabilityLabel(code: Int): String = when (code) {
-    0 -> "Unknown"
-    1 -> "Not reachable"
-    2 -> "Reachable"
+    WifiReachability.OK -> "Online"
+    WifiReachability.SERVERS_UNREACHABLE -> "Meta servers unreachable"
+    WifiReachability.INTERNET_UNREACHABLE -> "No internet"
+    WifiReachability.ROUTER_UNREACHABLE -> "Router unreachable"
     else -> "Code $code"
 }

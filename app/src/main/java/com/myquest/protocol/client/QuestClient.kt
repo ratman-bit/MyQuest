@@ -23,7 +23,7 @@ import com.myquest.protocol.proto.ManagedModeLevelRequest
 import com.myquest.protocol.proto.MetaAccessTokenRequest
 import com.myquest.protocol.proto.OculusAccessTokenRequest
 import com.myquest.protocol.proto.OtaStatusResponse
-import com.myquest.protocol.proto.RebootRequest
+import com.myquest.protocol.proto.WipeDataRequest
 import com.myquest.protocol.proto.RetailNuxConfigurationRequest
 import com.myquest.protocol.proto.SetBoolRequest
 import com.myquest.protocol.proto.SetDeveloperModeRequest
@@ -39,8 +39,9 @@ import com.myquest.protocol.proto.WifiStatusResponse
 class QuestClient internal constructor(
     private val gatt: QuestGatt,
     private val connection: QuestConnection,
-    val handshake: HandshakeResult,
 ) {
+
+    val handshake: HandshakeResult get() = connection.lastHandshake
 
     val serverCertificate: ByteArray? get() = connection.serverCertificate
 
@@ -101,14 +102,14 @@ class QuestClient internal constructor(
     suspend fun adbStatus(): AdbStatusResponse =
         AdbStatusResponse.decode(connection.command(QuestCommand.GetAdbStatus).orEmpty())
 
+    suspend fun adbPairingDetails(): AdbPairingInfoResponse =
+        AdbPairingInfoResponse.decode(connection.command(QuestCommand.AdbPairingInfoAlt).orEmpty())
+
     suspend fun adbPairingInfo(): AdbPairingInfoResponse =
         AdbPairingInfoResponse.decode(connection.command(QuestCommand.AdbPairingInfo).orEmpty())
 
-    suspend fun writeDeviceKey(deviceKey: ByteArray) {
-        connection.command(
-            QuestCommand.WriteDeviceKey,
-            com.myquest.protocol.proto.WriteDeviceKeyRequest(deviceKey).encode(),
-        )
+    suspend fun claimDevice(deviceKey: ByteArray) {
+        connection.claim(deviceKey)
     }
 
     suspend fun submitOculusAccessToken(accessToken: String, userId: String? = null) {
@@ -150,17 +151,17 @@ class QuestClient internal constructor(
     }
 
     suspend fun wifiScan(): WifiScanResponse =
-        WifiScanResponse.decode(connection.command(QuestCommand.WifiScan).orEmpty())
+        WifiScanResponse.decode(connection.command(QuestCommand.WifiScan, responseBudgetMs = 60_000L).orEmpty())
 
     suspend fun wifiStatus(): WifiStatusResponse =
         WifiStatusResponse.decode(connection.command(QuestCommand.WifiStatus).orEmpty())
 
     suspend fun wifiConnect(request: WifiConnectionRequest) {
-        connection.command(QuestCommand.WifiConnect, request.encode())
+        connection.command(QuestCommand.WifiConnect, request.encode(), responseBudgetMs = 90_000L)
     }
 
     suspend fun wifiConnectStored(ssid: String) {
-        connection.command(QuestCommand.WifiConnectStored, ConnectStoredWifiRequest(ssid).encode())
+        connection.command(QuestCommand.WifiConnectStored, ConnectStoredWifiRequest(ssid).encode(), responseBudgetMs = 90_000L)
     }
 
     suspend fun wifiForget(network: WifiNetworkMessage) {
@@ -168,15 +169,15 @@ class QuestClient internal constructor(
     }
 
     suspend fun wifiEnable() {
-        connection.command(QuestCommand.WifiEnable)
+        connection.command(QuestCommand.WifiEnable, responseBudgetMs = 75_000L)
     }
 
     suspend fun wifiDisable() {
         connection.command(QuestCommand.WifiDisable)
     }
 
-    suspend fun reboot(devicePin: String? = null) {
-        connection.command(QuestCommand.Reboot, RebootRequest(devicePin).encode())
+    suspend fun wipeData(devicePin: String? = null) {
+        connection.command(QuestCommand.WipeData, WipeDataRequest(devicePin).encode())
     }
 
     suspend fun setDevicePin(newPin: String?, oldPin: String?, method: Int? = null) {
@@ -223,8 +224,8 @@ class QuestClient internal constructor(
             gatt.connect()
             val connection = QuestConnection(gatt, clientName = "MyQuest", clientVersion = clientVersion)
             try {
-                val handshake = connection.handshake(deviceKey, devicePin, pinnedCertificateHash)
-                return QuestClient(gatt, connection, handshake)
+                connection.handshake(deviceKey, devicePin, pinnedCertificateHash)
+                return QuestClient(gatt, connection)
             } catch (t: Throwable) {
                 gatt.close()
                 throw t

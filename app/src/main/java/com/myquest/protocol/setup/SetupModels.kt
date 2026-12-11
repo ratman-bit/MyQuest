@@ -9,19 +9,15 @@ enum class SetupMode {
 data class SetupOptions(
     val mode: SetupMode,
     val deviceKey: ByteArray? = null,
-    val writeDeviceKey: Boolean = false,
     val oculusAccessToken: String? = null,
     val oculusUserId: String? = null,
     val metaAccessToken: String? = null,
     val metaUserId: String? = null,
     val anonymousToken: String = "0",
-    val createSalsaAccount: Boolean = true,
-    val salsaStatus: Int? = 1,
+    val anonymousUserId: String = "1",
+    val blockSystemUpdate: Boolean = true,
     val acknowledgeSafetyWarning: Boolean = true,
     val completeNux: Boolean = true,
-    val skipAppsDownload: Boolean = true,
-    val disableGuardian: Boolean = true,
-    val doNotDisturb: Boolean = false,
 )
 
 enum class StepStatus {
@@ -31,8 +27,26 @@ enum class StepStatus {
     Failed,
 }
 
+enum class NuxState(val code: Int, val label: String) {
+    NewDevice(0, "Waiting for update check"),
+    OkayToReboot(1, "Ready to restart"),
+    SafeMode(2, "Safe mode"),
+    UpdateReady(3, "System update downloaded"),
+    NoUpdate(4, "No system update"),
+    WaitingForReboot(5, "Restarting"),
+    Rebooting(6, "Restarting"),
+    NotifyEndpoint(7, "Finalizing"),
+    Complete(8, "Complete"),
+    WaitingForApps(9, "Waiting for app downloads");
+
+    companion object {
+        fun fromCode(code: Int?): NuxState? = entries.firstOrNull { it.code == code }
+    }
+}
+
 sealed interface SetupEvent {
     data class StepStarted(val id: String, val title: String) : SetupEvent
+    data class StepProgress(val id: String, val detail: String) : SetupEvent
     data class StepFinished(val id: String, val status: StepStatus, val detail: String? = null) : SetupEvent
-    data class Completed(val success: Boolean) : SetupEvent
+    data class Completed(val success: Boolean, val summary: String? = null) : SetupEvent
 }

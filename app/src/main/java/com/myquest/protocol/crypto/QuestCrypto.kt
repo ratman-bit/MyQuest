@@ -33,8 +33,10 @@ object QuestCrypto {
         return key
     }
 
-    fun seal(plaintext: ByteArray, sessionKey: ByteArray): ByteArray {
-        val nonce = randomBytes(NONCE_SIZE)
+    fun seal(plaintext: ByteArray, sessionKey: ByteArray): ByteArray =
+        sealWithNonce(plaintext, sessionKey, randomBytes(NONCE_SIZE))
+
+    fun sealWithNonce(plaintext: ByteArray, sessionKey: ByteArray, nonce: ByteArray): ByteArray {
         val padded = ByteArray(32 + plaintext.size)
         System.arraycopy(plaintext, 0, padded, 32, plaintext.size)
         val boxed = ByteArray(padded.size)

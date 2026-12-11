@@ -6,7 +6,16 @@ import com.myquest.protocol.profile.QuestModel
 
 object DeviceVisuals {
 
-    fun drawable(model: QuestModel): Int = R.drawable.quest_headset
+    fun drawable(model: QuestModel): Int = when (model) {
+        QuestModel.Quest1 -> R.drawable.headset_quest1
+        QuestModel.Quest2 -> R.drawable.headset_quest2
+        QuestModel.QuestPro -> R.drawable.headset_quest_pro
+        QuestModel.Quest3 -> R.drawable.headset_quest3
+        QuestModel.Quest3S -> R.drawable.headset_quest3s
+        QuestModel.Unknown -> R.drawable.quest_headset
+    }
+
+    fun isPhoto(model: QuestModel): Boolean = model != QuestModel.Unknown
 
     fun accent(model: QuestModel): Color = when (model) {
         QuestModel.Quest3S -> Color(0xFF00BFA5)

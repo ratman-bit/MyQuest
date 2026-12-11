@@ -31,6 +31,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -63,6 +64,7 @@ fun DeviceScreen(viewModel: MainViewModel, screen: Screen.Device) {
     val status = viewModel.deviceStatus
     val controls = viewModel.controls
     var showPinDialog by remember { mutableStateOf(false) }
+    var showWipeDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(screen.address) { viewModel.refreshPinStatus() }
 
@@ -154,12 +156,33 @@ fun DeviceScreen(viewModel: MainViewModel, screen: Screen.Device) {
                     SelectionContainer {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             MonoCommand(pairing.pairCommand)
-                            MonoCommand(pairing.connectCommand)
+                            pairing.connectCommand?.let { MonoCommand(it) }
                         }
                     }
                 }
                 viewModel.adbConnect?.connectCommand?.let { connect ->
                     SelectionContainer { MonoCommand(connect) }
+                }
+            }
+
+            SectionCard {
+                Text("Force USB ADB", style = MaterialTheme.typography.titleLarge)
+                Text(
+                    "Turns on USB debugging through wireless debugging, for when the ADB switch above is refused or gets switched back off. This phone and the headset must be on the same Wi-Fi network. A computer the headset has not seen before still has to be allowed on the headset or paired with Wireless ADB.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Button(
+                    onClick = { viewModel.forceUsbAdb() },
+                    enabled = !viewModel.forceUsbBusy,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(Icons.Rounded.Usb, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (viewModel.forceUsbBusy) "Working…" else "Force USB ADB")
+                }
+                viewModel.forceUsbMessage?.let {
+                    Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
 
@@ -190,10 +213,14 @@ fun DeviceScreen(viewModel: MainViewModel, screen: Screen.Device) {
                 OutlinedButton(onClick = { viewModel.refreshControls() }, modifier = Modifier.fillMaxWidth()) {
                     Text("Refresh status")
                 }
-                OutlinedButton(onClick = { viewModel.reboot() }, modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(
+                    onClick = { showWipeDialog = true },
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
                     Icon(Icons.Rounded.RestartAlt, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
-                    Text("Reboot headset")
+                    Text("Factory reset headset")
                 }
                 status?.serial?.let { InfoRow("Serial", it) }
                 status?.wifiIpAddress?.let { InfoRow("IP address", it) }
@@ -209,6 +236,28 @@ fun DeviceScreen(viewModel: MainViewModel, screen: Screen.Device) {
                 showPinDialog = false
             },
             onDismiss = { showPinDialog = false },
+        )
+    }
+
+    if (showWipeDialog) {
+        AlertDialog(
+            onDismissRequest = { showWipeDialog = false },
+            title = { Text("Factory reset headset?") },
+            text = { Text("This erases all data on the headset and returns it to out-of-box setup. This cannot be undone.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showWipeDialog = false
+                        viewModel.factoryReset()
+                    },
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                ) {
+                    Text("Erase headset")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showWipeDialog = false }) { Text("Cancel") }
+            },
         )
     }
 }

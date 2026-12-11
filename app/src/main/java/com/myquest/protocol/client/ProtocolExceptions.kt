@@ -8,6 +8,10 @@ class QuestHandshakeException(message: String, cause: Throwable? = null) : Quest
 
 class QuestAuthenticationException(message: String) : QuestProtocolException(message)
 
+class QuestSessionLostException(
+    message: String = "The headset reset the secure session. Disconnect and connect again.",
+) : QuestProtocolException(message)
+
 class QuestRequestException(
     val errorCode: Int?,
     val description: String?,

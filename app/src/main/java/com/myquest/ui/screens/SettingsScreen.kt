@@ -28,6 +28,7 @@ import com.myquest.ui.components.SwitchRow
 fun SettingsScreen(viewModel: MainViewModel) {
     val onlyQuests by viewModel.scanOnlyQuests.collectAsState()
     val dynamicColor by viewModel.dynamicColor.collectAsState()
+    val linkBySerial by viewModel.linkBySerial.collectAsState()
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -56,6 +57,17 @@ fun SettingsScreen(viewModel: MainViewModel) {
                     checked = onlyQuests,
                     enabled = true,
                     onCheckedChange = viewModel::setScanOnlyQuests,
+                )
+            }
+
+            SectionCard {
+                Text("Saved headsets", style = MaterialTheme.typography.titleLarge)
+                SwitchRow(
+                    title = "Link by serial number",
+                    subtitle = "When a saved headset shows up under a new Bluetooth address, connect it to its saved setup and reuse the same key",
+                    checked = linkBySerial,
+                    enabled = true,
+                    onCheckedChange = viewModel::setLinkBySerial,
                 )
             }
 

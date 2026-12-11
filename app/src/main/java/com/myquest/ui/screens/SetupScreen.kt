@@ -26,7 +26,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,6 +43,7 @@ import com.myquest.protocol.setup.StepStatus
 import com.myquest.ui.MainViewModel
 import com.myquest.ui.Screen
 import com.myquest.ui.components.SectionCard
+import com.myquest.ui.components.WifiNetworksCard
 import kotlinx.coroutines.launch
 
 @Composable
@@ -53,8 +56,20 @@ fun SetupScreen(viewModel: MainViewModel, screen: Screen.Setup) {
     var metaToken by remember { mutableStateOf("") }
     var metaUserId by remember { mutableStateOf("") }
     var anonymousToken by remember { mutableStateOf("0") }
-    var disableGuardian by remember { mutableStateOf(true) }
-    var writeDeviceKey by remember { mutableStateOf(anonymous) }
+    var anonymousUserId by remember { mutableStateOf("1") }
+    var blockSystemUpdate by remember { mutableStateOf(true) }
+    var showNetworks by remember { mutableStateOf(false) }
+    val headsetOnline = viewModel.deviceStatus?.wifiConnected
+
+    val reachesMeta = viewModel.deviceStatus?.wifiOculusReachable
+    val updatePercent = viewModel.deviceStatus?.headsetUpdatePercent ?: 0
+    val updateDownloading = viewModel.deviceStatus?.otaAvailable == true && updatePercent in 1..99
+
+    LaunchedEffect(screen.address) { viewModel.refreshWifi() }
+    LaunchedEffect(screen.address, blockSystemUpdate) { viewModel.setHeadsetUpdatesBlocked(blockSystemUpdate) }
+    LaunchedEffect(headsetOnline) {
+        if (headsetOnline == false && viewModel.wifiNetworks.isEmpty()) viewModel.scanWifi()
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -81,10 +96,75 @@ fun SetupScreen(viewModel: MainViewModel, screen: Screen.Setup) {
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             SectionCard {
+                Text("Firmware", style = MaterialTheme.typography.titleLarge)
+                OptionToggle("Keep current firmware (block system update)", blockSystemUpdate) { blockSystemUpdate = it }
+                Text(
+                    when (viewModel.headsetUpdatesEnabled) {
+                        false -> "System updates are off on the headset."
+                        true -> "System updates are on. The headset will download an update once it is online."
+                        null -> "Checking the headset's update setting…"
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (updateDownloading) {
+                    Text(
+                        "The headset has already started downloading an update ($updatePercent%). To stay on this firmware, factory reset it and start again.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+
+            SectionCard {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Headset Wi-Fi", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { viewModel.refreshWifi() }) { Text("Refresh") }
+                }
+                when (headsetOnline) {
+                    true -> {
+                        val ssid = viewModel.wifiStatus?.currentNetwork?.ssid
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Text(
+                                if (ssid.isNullOrBlank()) "Connected" else "Connected to $ssid",
+                                style = MaterialTheme.typography.bodyLarge,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(onClick = { showNetworks = !showNetworks }) {
+                                Text(if (showNetworks) "Hide" else "Change")
+                            }
+                        }
+                        if (reachesMeta == false) {
+                            Text(
+                                "This network cannot reach Meta's servers. If setup stalls at the update check, switch the headset to another network.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                    }
+                    false -> Text(
+                        "The headset is not on Wi-Fi yet. Start setup first; when it asks for Wi-Fi, pick a network below.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    null -> Text(
+                        "Checking the headset's connection…",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            if (headsetOnline == false || showNetworks) {
+                WifiNetworksCard(viewModel, blockUpdatesFirst = blockSystemUpdate)
+            }
+
+            SectionCard {
                 if (anonymous) {
                     Text("Anonymous", style = MaterialTheme.typography.titleLarge)
                     Text(
-                        "Completes setup without a real account and drops straight into the OS.",
+                        "Adds a local placeholder account so the headset's own setup can finish without a real Meta account. The headset must be on Wi-Fi.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -95,10 +175,17 @@ fun SetupScreen(viewModel: MainViewModel, screen: Screen.Setup) {
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
+                    OutlinedTextField(
+                        value = anonymousUserId,
+                        onValueChange = { anonymousUserId = it },
+                        label = { Text("Account user id") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 } else {
                     Text("Account", style = MaterialTheme.typography.titleLarge)
                     Text(
-                        "Provide your access tokens and user ids.",
+                        "Provide both access tokens and the Oculus user id. The headset must be on Wi-Fi.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -112,7 +199,7 @@ fun SetupScreen(viewModel: MainViewModel, screen: Screen.Setup) {
                     OutlinedTextField(
                         value = oculusUserId,
                         onValueChange = { oculusUserId = it },
-                        label = { Text("Oculus user id (optional)") },
+                        label = { Text("Oculus user id") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -133,12 +220,6 @@ fun SetupScreen(viewModel: MainViewModel, screen: Screen.Setup) {
                 }
             }
 
-            SectionCard {
-                Text("Options", style = MaterialTheme.typography.titleLarge)
-                OptionToggle("Disable guardian", disableGuardian) { disableGuardian = it }
-                OptionToggle("Write device key", writeDeviceKey) { writeDeviceKey = it }
-            }
-
             Button(
                 onClick = {
                     scope.launch {
@@ -150,8 +231,8 @@ fun SetupScreen(viewModel: MainViewModel, screen: Screen.Setup) {
                             metaToken = metaToken,
                             metaUserId = metaUserId,
                             anonymousToken = anonymousToken,
-                            disableGuardian = disableGuardian,
-                            writeDeviceKey = writeDeviceKey,
+                            anonymousUserId = anonymousUserId,
+                            blockSystemUpdate = blockSystemUpdate,
                         )
                         viewModel.runSetup(screen.mode, options)
                     }
@@ -161,9 +242,32 @@ fun SetupScreen(viewModel: MainViewModel, screen: Screen.Setup) {
             ) {
                 Text(if (viewModel.setupRunning) "Running…" else "Start setup")
             }
+            if (headsetOnline == false) {
+                Text(
+                    "You can start now. The app adds the account first, then waits for you to connect the headset to Wi-Fi above.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
 
             if (viewModel.setupEvents.isNotEmpty()) {
                 SetupProgress(viewModel)
+            }
+
+            if (viewModel.setupFinished != null && anonymous) {
+                SectionCard {
+                    Text("Pairing-code screen", style = MaterialTheme.typography.titleLarge)
+                    Text(
+                        "If the headset is waiting on the \"connect with the Meta Quest app\" screen with a code, tap this while that screen is showing.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Button(
+                        onClick = { viewModel.signHeadsetIn() },
+                        enabled = !viewModel.signingIn && !viewModel.setupRunning,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text(if (viewModel.signingIn) "Sending…" else "Sign headset in now") }
+                }
             }
 
             if (viewModel.setupFinished != null) {
@@ -205,8 +309,11 @@ private fun SetupProgress(viewModel: MainViewModel) {
         }
         when (viewModel.setupFinished) {
             true -> Text("Setup complete", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
-            false -> Text("Finished with some steps skipped or failed", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+            false -> Text("Setup is not finished yet", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.error)
             null -> Unit
+        }
+        viewModel.setupSummary?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -233,6 +340,7 @@ private fun reduceSteps(events: List<SetupEvent>): List<StepRow> {
                 val title = existing?.title ?: event.id
                 map[event.id] = StepRow(event.id, title, event.status, event.detail)
             }
+            is SetupEvent.StepProgress -> map[event.id]?.let { map[event.id] = it.copy(detail = event.detail) }
             is SetupEvent.Completed -> Unit
         }
     }

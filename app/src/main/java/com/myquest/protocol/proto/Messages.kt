@@ -220,7 +220,7 @@ data class DevicePinRequest(val newPin: String? = null, val oldPin: String? = nu
     }
 }
 
-data class RebootRequest(val devicePin: String? = null) {
+data class WipeDataRequest(val devicePin: String? = null) {
     fun encode(): ByteArray = encodeMessage { string(1, devicePin) }
 }
 

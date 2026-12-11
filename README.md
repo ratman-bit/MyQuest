@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="branding/banner.svg" alt="MyQuest" width="100%">
+</p>
+
 # MyQuest
 
 MyQuest is an Android companion app for setting up and managing Meta Quest
@@ -15,7 +19,7 @@ features such as ADB.
   drops straight into the OS with no account or a local account.
 - Logged-in automatic setup: provide account tokens and user ids.
 - Manual setup: enable developer mode, ADB, MTP, wireless ADB pairing, Wi-Fi,
-  device PIN, reboot, and more.
+  device PIN, factory reset, and more.
 - Remembers paired headsets, their device keys, and certificate pins.
 - Version adaptive: works across both older and newer Horizon OS builds.
 
