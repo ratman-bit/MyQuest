@@ -36,6 +36,7 @@ enum class QuestCommand(val code: Int) {
     GetCrashReportsEnabled(6010),
     StartWirelessPairing(6018),
     WirelessPairingDetails(6019),
+    RebootDevice(6020),
 
     DeviceStatus(8001),
     BuildInfo(8002),
@@ -44,6 +45,7 @@ enum class QuestCommand(val code: Int) {
     NuxCompleted(9201),
 
     SkipAppsDownload(14001),
+    SkipFirstTimeSetup(14002),
 }
 
 object MessageType {
@@ -62,6 +64,14 @@ object WifiReachability {
     const val SERVERS_UNREACHABLE = 2
     const val INTERNET_UNREACHABLE = 3
     const val ROUTER_UNREACHABLE = 4
+}
+
+object SkipSetupType {
+    const val DEFAULT = 0
+}
+
+object SkipSetupResult {
+    const val SUCCESS = 0
 }
 
 object LockMethod {
@@ -88,6 +98,8 @@ object RequestError {
     const val WIFI_AUTH_TIMEOUT = 17
     const val WIFI_IP_CONFIG_FAIL = 18
     const val OPERATION_NOT_ALLOWED = 19
+    const val UPDATE_REQUIRED = 20
+    const val WIFI_CAPTIVE_PORTAL = 21
     const val BAD_LOCK_PIN = 401
     const val PIN_LOCK_NOT_SET = 402
     const val TOO_MANY_PIN_TRIES = 403
@@ -97,6 +109,12 @@ object RequestError {
     const val NO_LINKED_OCULUS_ACCOUNT = 1003
     const val TWO_FACTOR_LOGIN_REQUIRED = 1004
     const val ACCOUNT_ALREADY_ON_DEVICE = 1005
+}
+
+object ErrorDetail {
+    const val FAILED_OPERATION = 1010
+    const val NOT_LOGGED_IN = 1045
+    const val NOT_DEVELOPER = 1054
 }
 
 object ResponseStatus {

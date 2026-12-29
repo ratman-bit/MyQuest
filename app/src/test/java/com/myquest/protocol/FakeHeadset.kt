@@ -10,7 +10,10 @@ import com.myquest.protocol.crypto.QuestCrypto
 import com.myquest.protocol.wire.decodeFields
 import com.myquest.protocol.wire.encodeMessage
 
-class FakeHeadset(private var claimedKey: ByteArray? = null) : QuestTransportFactory {
+class FakeHeadset(
+    private var claimedKey: ByteArray? = null,
+    private val modern: Boolean = false,
+) : QuestTransportFactory {
 
     data class Seen(val command: Int, val sequence: Int, val link: Int)
 
@@ -130,8 +133,14 @@ class FakeHeadset(private var claimedKey: ByteArray? = null) : QuestTransportFac
             }
             if (request.command == QuestCommand.WriteDeviceKey.code) {
                 claimedKey = field(request.payload, 1)
-                awaitingHello = true
+                if (modern) authenticated = true else awaitingHello = true
                 return sealed(request.sequence, ResponseStatus.OK, null)
+            }
+            if (modern && claimedKey == null && request.command !in ALWAYS_ALLOWED) {
+                return failure(request, RequestError.UNSUPPORTED_METHOD, "Device not claimed by user")
+            }
+            if (modern && request.command in DEPRECATED) {
+                return failure(request, RequestError.UNSUPPORTED_METHOD, "un-supported")
             }
 
             val reply = handlers[request.command]?.invoke(request.payload) ?: Reply()
@@ -157,6 +166,7 @@ class FakeHeadset(private var claimedKey: ByteArray? = null) : QuestTransportFac
             val body = encodeMessage {
                 message(1, parameters)
                 bytes(3, CERTIFICATE)
+                if (modern) int32(4, 2)
             }
             return envelope(request.sequence, ResponseStatus.OK, body)
         }
@@ -207,5 +217,18 @@ class FakeHeadset(private var claimedKey: ByteArray? = null) : QuestTransportFac
 
     companion object {
         val CERTIFICATE: ByteArray = "fake-headset-certificate".toByteArray()
+        private val ALWAYS_ALLOWED = setOf(
+            QuestCommand.WifiStatus.code,
+            QuestCommand.DeviceStatus.code,
+            QuestCommand.BuildInfo.code,
+            QuestCommand.DevicePinStatus.code,
+            QuestCommand.GetOtaEnabled.code,
+        )
+        private val DEPRECATED = setOf(
+            QuestCommand.SetOtaEnabled.code,
+            QuestCommand.NuxCompleted.code,
+            QuestCommand.SetAdbEnabled.code,
+            QuestCommand.GetAdbEnabled.code,
+        )
     }
 }

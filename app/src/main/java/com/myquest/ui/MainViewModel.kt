@@ -18,6 +18,7 @@ import com.myquest.data.remote.HeadsetDiagnostics
 import com.myquest.data.remote.HeadsetRemote
 import com.myquest.protocol.ble.DiscoveredHeadset
 import com.myquest.protocol.client.ConnectionState
+import com.myquest.protocol.client.ProtocolGeneration
 import com.myquest.protocol.client.QuestAuthenticationException
 import com.myquest.protocol.client.QuestClient
 import com.myquest.protocol.client.QuestDisconnectedException
@@ -133,6 +134,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     var deviceStatus by mutableStateOf<DeviceStatusResponse?>(null)
         private set
     var controls by mutableStateOf(DeviceControls())
+        private set
+    var modernFirmware by mutableStateOf(false)
+        private set
+    var headsetPaired by mutableStateOf(false)
         private set
 
     var adbPairing by mutableStateOf<AdbPairingInstructions?>(null)
@@ -357,6 +362,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         firmwareBuild = controller.profile?.version?.incremental
         deviceStatus = controller.deviceStatus
         resetHeadsetState()
+        modernFirmware = controller.client?.generation == ProtocolGeneration.Modern
+        headsetPaired = controller.client?.authenticated == true
         refreshControls()
         navigate(Screen.Device(address, name))
     }
@@ -367,6 +374,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val keysLabel = if (onKeysScreen) null else "Open keys"
         val rejected = error is QuestRequestException && error.errorCode == RequestError.AUTHENTICATION_FAILURE
         when {
+            error is QuestAuthenticationException && error.lockedOnHeadset -> notice = Notice(
+                "Headset is locked",
+                "Put the headset on and unlock it with its PIN or pattern, then connect again. This firmware does not accept the PIN from a phone.",
+            )
             error is QuestAuthenticationException && error.pinRejected -> notice = Notice(
                 "Headset is locked",
                 "This headset is locked with a PIN. Save the PIN under Keys & PIN, then connect again.",
@@ -418,9 +429,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val client = controller.client ?: return
         refreshJob?.cancel()
         refreshJob = viewModelScope.launch {
+            headsetPaired = client.authenticated
             controls = DeviceControls(
                 developerMode = read { client.developerMode() },
-                adbEnabled = read { client.adbEnabled() },
+                adbEnabled = if (modernFirmware) null else read { client.adbEnabled() },
                 mtpEnabled = read { client.mtpEnabled() },
                 otaEnabled = read { client.otaUpdatesEnabled() },
                 crashReportsEnabled = read { client.crashReportsEnabled() },
@@ -489,6 +501,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setHeadsetUpdatesBlocked(blocked: Boolean) {
         val client = controller.client ?: return
+        if (modernFirmware) return
         updateBlockRequested = blocked
         viewModelScope.launch {
             if (!applyUpdateSwitch(client, enabled = !blocked)) {
@@ -505,7 +518,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private suspend fun startWirelessPairing(client: QuestClient): AdbPairingInfoResponse? {
-        if (controls.adbEnabled != true) {
+        if (!modernFirmware && controls.adbEnabled != true) {
             read { client.setAdbEnabled(true) }
         }
         var info = client.startWirelessPairing()
@@ -689,6 +702,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun restartHeadset() {
+        val client = controller.client ?: return
+        viewModelScope.launch {
+            val started = try {
+                client.rebootDevice()
+                true
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: QuestDisconnectedException) {
+                true
+            } catch (error: Throwable) {
+                snackbar = error.message ?: "Could not restart the headset"
+                false
+            }
+            if (!started) return@launch
+            closeHeadset()
+            notice = Notice("Headset is restarting", "Connect to it again from the list when it is back.")
+        }
+    }
+
     fun runSetup(options: SetupOptions) {
         if (setupRunning) return
         setupEvents = emptyList()
@@ -699,14 +732,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         setupJob = viewModelScope.launch {
             val self = coroutineContext.job
             try {
+                var restarting = false
                 controller.runSetup(options).collect { event ->
                     setupEvents = setupEvents + event
+                    headsetPaired = controller.client?.authenticated == true
                     if (event is SetupEvent.Completed) {
                         setupSummary = event.summary
                         setupFinished = event.success
+                        restarting = event.success && event.headsetRestarting
                     }
                 }
-                refreshControls()
+                if (restarting) {
+                    closeHeadset()
+                    notice = Notice(
+                        "Setup finished",
+                        "The headset restarts in about 10 seconds and opens at its home screen, with no welcome screens to click through. " +
+                            "Connect to it again from the list when you want to change something.",
+                    )
+                } else {
+                    refreshControls()
+                }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {
@@ -771,6 +816,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         anonymousToken: String,
         anonymousUserId: String,
         blockSystemUpdate: Boolean,
+        restartWhenDone: Boolean,
     ): SetupOptions = SetupOptions(
         mode = mode,
         deviceKey = controller.deviceKeyFor(address),
@@ -781,6 +827,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         anonymousToken = anonymousToken.trim().ifEmpty { SetupOptions.DEFAULT_ANONYMOUS_TOKEN },
         anonymousUserId = anonymousUserId.trim().ifEmpty { SetupOptions.DEFAULT_ANONYMOUS_USER_ID },
         blockSystemUpdate = blockSystemUpdate,
+        restartWhenDone = restartWhenDone,
     )
 
     fun refreshWifi() {
@@ -799,6 +846,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun scanWifi() {
         val client = controller.client ?: return
         if (wifiBusy) return
+        if (modernFirmware && !headsetPaired) {
+            wifiMessage = "This headset only takes Wi-Fi from a paired phone. Run setup first; it pairs the headset."
+            return
+        }
         wifiBusy = true
         viewModelScope.launch {
             try {
@@ -831,7 +882,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val secret = password?.takeIf { it.isNotBlank() }
                 val offered = network.capabilities
-                if (blockUpdatesFirst && !applyUpdateSwitch(client, enabled = false)) {
+                if (blockUpdatesFirst && !modernFirmware && !applyUpdateSwitch(client, enabled = false)) {
                     wifiMessage = "Could not confirm that system updates are off, so the headset was not connected to Wi-Fi"
                     return@launch
                 }
@@ -941,6 +992,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         firmwareLabel = null
         firmwareBuild = null
         deviceStatus = null
+        modernFirmware = false
+        headsetPaired = false
         resetHeadsetState()
     }
 

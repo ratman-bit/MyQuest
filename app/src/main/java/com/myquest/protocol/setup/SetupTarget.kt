@@ -1,11 +1,14 @@
 package com.myquest.protocol.setup
 
+import com.myquest.protocol.client.ProtocolGeneration
 import com.myquest.protocol.proto.CombinedAccessTokenRequest
 import com.myquest.protocol.proto.DeviceStatusResponse
 
 interface SetupTarget {
 
     val authenticated: Boolean
+
+    val generation: ProtocolGeneration
 
     suspend fun claimDevice(deviceKey: ByteArray)
 
@@ -24,4 +27,8 @@ interface SetupTarget {
     suspend fun markNuxCompleted()
 
     suspend fun skipAppsDownload()
+
+    suspend fun skipFirstTimeSetup(restart: Boolean)
+
+    suspend fun firstTimeSetupSkipResult(): Int?
 }

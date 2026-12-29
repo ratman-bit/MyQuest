@@ -1,7 +1,9 @@
 package com.myquest.protocol
 
+import com.myquest.protocol.client.ProtocolGeneration
 import com.myquest.protocol.client.QuestDisconnectedException
 import com.myquest.protocol.client.QuestRequestException
+import com.myquest.protocol.command.ErrorDetail
 import com.myquest.protocol.command.RequestError
 import com.myquest.protocol.proto.CombinedAccessTokenRequest
 import com.myquest.protocol.proto.DeviceStatusResponse
@@ -29,6 +31,11 @@ class SetupOrchestratorTest {
 
     private class FakeTarget : SetupTarget {
         override var authenticated = false
+        override var generation = ProtocolGeneration.Legacy
+        var nuxCompletedSupported = true
+        var skipErrors = ArrayDeque<QuestRequestException>()
+        var skipResult: Int? = -999
+        var skipRestart: Boolean? = null
         val calls = mutableListOf<String>()
         var combined: CombinedAccessTokenRequest? = null
         var combinedSupported = true
@@ -72,8 +79,22 @@ class SetupOrchestratorTest {
             calls += "safety=$acknowledged"
         }
 
+        override suspend fun skipFirstTimeSetup(restart: Boolean) {
+            calls += "skipSetup"
+            skipRestart = restart
+            skipErrors.removeFirstOrNull()?.let { throw it }
+            skipResult = 0
+            state = NuxState.Complete
+        }
+
+        override suspend fun firstTimeSetupSkipResult(): Int? {
+            calls += "skipResult"
+            return skipResult
+        }
+
         override suspend fun markNuxCompleted() {
             calls += "nuxCompleted"
+            if (!nuxCompletedSupported) throw QuestRequestException(RequestError.UNSUPPORTED_METHOD, null, "un-supported: NUX_COMPLETED")
             if (state == NuxState.NoUpdate || state == NuxState.UpdateReady) state = NuxState.WaitingForApps
         }
 
@@ -118,6 +139,87 @@ class SetupOrchestratorTest {
         filterIsInstance<SetupEvent.StepFinished>().lastOrNull { it.id == id }
 
     private fun List<SetupEvent>.completed(): SetupEvent.Completed = last() as SetupEvent.Completed
+
+    private fun modern() = FakeTarget().apply { generation = ProtocolGeneration.Modern }
+
+    @Test
+    fun latest_firmware_pairs_signs_in_and_skips_setup() = runTest {
+        val target = modern()
+        val events = run(target, anonymous())
+
+        assertEquals(listOf("claim", "combined", "safety=true", "skipSetup"), target.calls)
+        assertTrue(events.completed().success)
+        assertTrue(events.completed().headsetRestarting)
+        assertEquals(true, target.skipRestart)
+        assertEquals(StepStatus.Done, events.finished("skip_setup")?.status)
+        assertNull(events.finished("block_update"))
+        assertNull(events.finished("wifi"))
+    }
+
+    @Test
+    fun latest_firmware_can_skip_setup_without_restarting() = runTest {
+        val target = modern()
+        val events = run(target, anonymous().copy(restartWhenDone = false))
+
+        assertEquals(false, target.skipRestart)
+        assertTrue(events.completed().success)
+        assertFalse(events.completed().headsetRestarting)
+    }
+
+    @Test
+    fun skip_counts_as_done_when_only_developer_mode_was_refused() = runTest {
+        val target = modern()
+        target.skipErrors += QuestRequestException(
+            RequestError.OPERATION_NOT_ALLOWED,
+            null,
+            "NUX skipped, but developer mode is blocked, user is not a registered developer",
+            ErrorDetail.NOT_DEVELOPER,
+        )
+        val events = run(target, anonymous())
+
+        assertTrue(events.completed().success)
+        assertEquals(StepStatus.Done, events.finished("skip_setup")?.status)
+        assertEquals(1, target.count("skipSetup"))
+    }
+
+    @Test
+    fun skip_sends_the_account_again_when_the_headset_dropped_it() = runTest {
+        val target = modern()
+        target.skipErrors += QuestRequestException(
+            RequestError.UNKNOWN,
+            null,
+            "java.lang.Exception: Skipping First Time NUX is only available for authenticated users in DEFAULT mode",
+        )
+        val events = run(target, anonymous())
+
+        assertTrue(events.completed().success)
+        assertEquals(2, target.count("combined"))
+        assertEquals(2, target.count("skipSetup"))
+    }
+
+    @Test
+    fun skip_failure_is_reported_with_the_headset_reason() = runTest {
+        val target = modern()
+        repeat(3) {
+            target.skipErrors += QuestRequestException(RequestError.UNKNOWN, null, "OTA Intent Service Error Code: 1")
+        }
+        val events = run(target, anonymous())
+
+        assertFalse(events.completed().success)
+        assertEquals(StepStatus.Failed, events.finished("skip_setup")?.status)
+        assertEquals(1, target.count("skipSetup"))
+    }
+
+    @Test
+    fun old_style_flow_switches_to_skipping_when_the_update_check_command_is_gone() = runTest {
+        val target = FakeTarget().apply { nuxCompletedSupported = false }
+        val events = run(target, anonymous())
+
+        assertTrue(events.completed().success)
+        assertEquals(1, target.count("nuxCompleted"))
+        assertEquals(1, target.count("skipSetup"))
+        assertEquals(StepStatus.Done, events.finished("finish")?.status)
+    }
 
     @Test
     fun fresh_headset_is_taken_to_complete() = runTest {

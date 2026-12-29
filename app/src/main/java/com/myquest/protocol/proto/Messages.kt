@@ -85,21 +85,51 @@ data class KeyExchangeResponse(
     val parameters: KeyExchangeParameters?,
     val serverNonce: ByteArray?,
     val serverCertificate: ByteArray?,
+    val provisionState: Int? = null,
 ) {
     companion object {
         fun decode(data: ByteArray): KeyExchangeResponse {
             var parameters: KeyExchangeParameters? = null
             var serverNonce: ByteArray? = null
             var serverCertificate: ByteArray? = null
+            var provisionState: Int? = null
             decodeFields(data) { field, _, reader ->
                 when (field) {
                     1 -> { parameters = KeyExchangeParameters.decode(reader.readBytes()); true }
                     2 -> { serverNonce = reader.readBytes(); true }
                     3 -> { serverCertificate = reader.readBytes(); true }
+                    4 -> { provisionState = reader.readInt32(); true }
                     else -> false
                 }
             }
-            return KeyExchangeResponse(parameters, serverNonce, serverCertificate)
+            return KeyExchangeResponse(parameters, serverNonce, serverCertificate, provisionState)
+        }
+    }
+}
+
+data class SkipFirstTimeSetupRequest(
+    val type: Int? = null,
+    val restart: Boolean? = null,
+    val statusOnly: Boolean? = null,
+) {
+    fun encode(): ByteArray = encodeMessage {
+        bool(4, statusOnly)
+        int32(6, type)
+        bool(7, restart)
+    }
+}
+
+data class SkipFirstTimeSetupResponse(val status: Int?) {
+    companion object {
+        fun decode(data: ByteArray): SkipFirstTimeSetupResponse {
+            var status: Int? = null
+            decodeFields(data) { field, _, reader ->
+                when (field) {
+                    1 -> { status = reader.readInt32(); true }
+                    else -> false
+                }
+            }
+            return SkipFirstTimeSetupResponse(status)
         }
     }
 }

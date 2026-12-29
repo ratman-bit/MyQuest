@@ -1,6 +1,7 @@
 package com.myquest.protocol
 
 import com.myquest.protocol.client.LinkState
+import com.myquest.protocol.client.ProtocolGeneration
 import com.myquest.protocol.client.QuestAuthenticationException
 import com.myquest.protocol.client.QuestConnection
 import com.myquest.protocol.client.QuestDisconnectedException
@@ -39,6 +40,44 @@ class QuestConnectionTest {
         assertFalse(result.authenticated)
         assertArrayEquals(FakeHeadset.CERTIFICATE, result.serverCertificate)
         assertEquals(listOf(FakeHeadset.Seen(QuestCommand.KeyExchange.code, 0, 1)), headset.seen)
+    }
+
+    @Test
+    fun latest_firmware_is_recognised_and_claims_without_a_second_handshake() = runTest {
+        val headset = FakeHeadset(modern = true)
+        val link = connection(headset)
+        val opened = link.open(null, null, null)
+        assertEquals(ProtocolGeneration.Modern, opened.generation)
+        assertFalse(opened.authenticated)
+
+        val claimed = link.claim(key)
+        assertTrue(claimed.authenticated)
+        assertEquals(ProtocolGeneration.Modern, claimed.generation)
+        assertEquals(1, headset.count(QuestCommand.KeyExchange))
+        assertEquals(0, headset.count(QuestCommand.Authenticate))
+
+        link.command(QuestCommand.GetDeveloperMode)
+        assertEquals(1, headset.count(QuestCommand.KeyExchange))
+    }
+
+    @Test
+    fun latest_firmware_refuses_other_commands_until_claimed() = runTest {
+        val headset = FakeHeadset(modern = true)
+        val link = connection(headset)
+        link.open(null, null, null)
+        try {
+            link.command(QuestCommand.WifiScan)
+            fail("Expected the scan to be refused")
+        } catch (expected: QuestRequestException) {
+            assertEquals(RequestError.UNSUPPORTED_METHOD, expected.errorCode)
+        }
+        link.command(QuestCommand.DeviceStatus)
+    }
+
+    @Test
+    fun older_firmware_is_recognised_as_legacy() = runTest {
+        val result = connection(FakeHeadset()).open(null, null, null)
+        assertEquals(ProtocolGeneration.Legacy, result.generation)
     }
 
     @Test

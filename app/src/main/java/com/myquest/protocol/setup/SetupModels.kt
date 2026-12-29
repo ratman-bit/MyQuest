@@ -15,6 +15,7 @@ data class SetupOptions(
     val anonymousToken: String = DEFAULT_ANONYMOUS_TOKEN,
     val anonymousUserId: String = DEFAULT_ANONYMOUS_USER_ID,
     val blockSystemUpdate: Boolean = true,
+    val restartWhenDone: Boolean = true,
 ) {
     companion object {
         const val DEFAULT_ANONYMOUS_TOKEN = "0"
@@ -53,5 +54,9 @@ sealed interface SetupEvent {
     data class StepStarted(val id: String, val title: String) : SetupEvent
     data class StepProgress(val id: String, val detail: String) : SetupEvent
     data class StepFinished(val id: String, val status: StepStatus, val detail: String? = null) : SetupEvent
-    data class Completed(val success: Boolean, val summary: String? = null) : SetupEvent
+    data class Completed(
+        val success: Boolean,
+        val summary: String? = null,
+        val headsetRestarting: Boolean = false,
+    ) : SetupEvent
 }

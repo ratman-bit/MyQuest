@@ -14,7 +14,10 @@ data class FirmwareVersion(
 
         fun parse(buildInfo: BuildInfoResponse?): FirmwareVersion {
             val incremental = buildInfo?.versionIncremental?.trim()?.takeIf { it.isNotEmpty() }
-            val label = FirmwareReleases.labelFor(incremental)
+            val reported = buildInfo?.versionDisplayName?.trim()?.takeIf { it.isNotEmpty() }
+                ?.let { if (it.first().isDigit()) "v$it" else it }
+            val label = reported
+                ?: FirmwareReleases.labelFor(incremental)
                 ?: buildInfo?.display?.let { displayVersion.find(it) }?.let { "v${it.groupValues[1]}" }
             return FirmwareVersion(releaseLabel = label, incremental = incremental)
         }

@@ -1,7 +1,11 @@
 package com.myquest.protocol.setup
 
+import com.myquest.protocol.client.ProtocolGeneration
 import com.myquest.protocol.client.QuestProtocolException
 import com.myquest.protocol.client.QuestRequestException
+import com.myquest.protocol.command.ErrorDetail
+import com.myquest.protocol.command.RequestError
+import com.myquest.protocol.command.SkipSetupResult
 import com.myquest.protocol.proto.CombinedAccessTokenRequest
 import com.myquest.protocol.proto.DeviceStatusResponse
 import com.myquest.util.DebugLog
@@ -37,6 +41,11 @@ class SetupOrchestrator(
             return@flow
         }
 
+        if (target.generation == ProtocolGeneration.Modern) {
+            modernSetup(target, options, outcome)
+            return@flow
+        }
+
         if (options.blockSystemUpdate) {
             step("block_update", "Blocking system update", outcome) {
                 target.setOtaUpdatesEnabled(false)
@@ -63,6 +72,106 @@ class SetupOrchestrator(
 
     suspend fun signInOnce(target: SetupTarget, options: SetupOptions) {
         signIn(target, loginFor(options))
+    }
+
+    private suspend fun FlowCollector<SetupEvent>.modernSetup(target: SetupTarget, options: SetupOptions, outcome: Outcome) {
+        val anonymous = options.mode == SetupMode.AnonymousAutomatic
+        var signedIn = false
+        step("account", if (anonymous) "Creating local account" else "Signing in", outcome, required = true) {
+            signIn(target, loginFor(options))
+            signedIn = true
+        }
+
+        step("safety_warning", "Acknowledging safety warning", outcome) {
+            target.setSafetyWarningAcknowledged(true)
+        }
+
+        when (if (signedIn) skipFirstTimeSetup(target, options, outcome) else SkipOutcome.Failed) {
+            SkipOutcome.Skipped -> {
+                val summary = if (options.restartWhenDone) {
+                    "The headset restarts in about 10 seconds and opens at its home screen."
+                } else {
+                    "First-time setup is switched off on the headset. Restart it to land on its home screen."
+                }
+                emit(SetupEvent.Completed(outcome.success, summary, headsetRestarting = options.restartWhenDone))
+            }
+            SkipOutcome.Unavailable -> {
+                var finalStatus: DeviceStatusResponse? = null
+                if (waitForWifi(target, outcome)) finalStatus = finishSetup(target, options, outcome)
+                emit(SetupEvent.Completed(outcome.success, summarize(finalStatus ?: readStatus(target))))
+            }
+            SkipOutcome.Failed -> emit(SetupEvent.Completed(false, summarize(readStatus(target))))
+        }
+    }
+
+    private enum class SkipOutcome {
+        Skipped,
+        Unavailable,
+        Failed,
+    }
+
+    private suspend fun FlowCollector<SetupEvent>.skipFirstTimeSetup(
+        target: SetupTarget,
+        options: SetupOptions,
+        outcome: Outcome,
+        id: String = "skip_setup",
+        announce: Boolean = true,
+    ): SkipOutcome {
+        if (announce) emit(SetupEvent.StepStarted(id, "Skipping the headset's first-time setup"))
+        var attempt = 0
+        while (true) {
+            attempt++
+            try {
+                target.skipFirstTimeSetup(options.restartWhenDone)
+                emit(SetupEvent.StepFinished(id, StepStatus.Done))
+                return SkipOutcome.Skipped
+            } catch (error: QuestRequestException) {
+                DebugLog.d { "skip setup: code=${error.errorCode} detail=${error.detailCode} ${error.details}" }
+                val text = error.details.orEmpty()
+                when {
+                    skippedDespite(error) || confirmSkipped(target) -> {
+                        emit(SetupEvent.StepFinished(id, StepStatus.Done))
+                        return SkipOutcome.Skipped
+                    }
+                    text.contains("authenticated users", ignoreCase = true) && attempt < SKIP_ATTEMPTS -> {
+                        emit(SetupEvent.StepProgress(id, "The headset dropped the account. Sending it again."))
+                        quietly { signIn(target, loginFor(options)) }
+                    }
+                    error.errorCode == RequestError.UNSUPPORTED_METHOD ||
+                        text.contains("retail", ignoreCase = true) ||
+                        text.contains("login credentials", ignoreCase = true) -> {
+                        emit(
+                            SetupEvent.StepFinished(
+                                id,
+                                StepStatus.Skipped,
+                                "This firmware cannot skip its first-time setup from a phone. Continuing the long way.",
+                            ),
+                        )
+                        return SkipOutcome.Unavailable
+                    }
+                    else -> {
+                        outcome.success = false
+                        emit(SetupEvent.StepFinished(id, StepStatus.Failed, error.message))
+                        return SkipOutcome.Failed
+                    }
+                }
+            } catch (error: QuestProtocolException) {
+                outcome.success = false
+                emit(SetupEvent.StepFinished(id, StepStatus.Failed, error.message))
+                return SkipOutcome.Failed
+            }
+        }
+    }
+
+    private fun skippedDespite(error: QuestRequestException): Boolean =
+        error.details.orEmpty().contains("NUX skipped", ignoreCase = true) ||
+            error.detailCode == ErrorDetail.NOT_DEVELOPER ||
+            error.detailCode == ErrorDetail.FAILED_OPERATION
+
+    private suspend fun confirmSkipped(target: SetupTarget): Boolean = try {
+        target.firstTimeSetupSkipResult() == SkipSetupResult.SUCCESS
+    } catch (error: QuestProtocolException) {
+        false
     }
 
     private class Login(
@@ -185,7 +294,16 @@ class SetupOrchestrator(
                 NuxState.Complete -> return finish(StepStatus.Done, "The headset reports setup complete")
                 NuxState.NoUpdate -> if (!confirmed) {
                     confirmed = true
-                    quietly { target.markNuxCompleted() }
+                    if (!confirmUpdateCheck(target)) {
+                        emit(SetupEvent.StepProgress(id, "This firmware finishes setup differently. Skipping its first-time setup instead."))
+                        return when (skipFirstTimeSetup(target, options, outcome, id = id, announce = false)) {
+                            SkipOutcome.Skipped -> readStatus(target) ?: status
+                            else -> {
+                                outcome.success = false
+                                status
+                            }
+                        }
+                    }
                 }
                 NuxState.UpdateReady -> {
                     if (options.blockSystemUpdate) {
@@ -239,6 +357,14 @@ class SetupOrchestrator(
             }
             delay(POLL_INTERVAL_MS)
         }
+    }
+
+    private suspend fun confirmUpdateCheck(target: SetupTarget): Boolean = try {
+        target.markNuxCompleted()
+        true
+    } catch (error: QuestRequestException) {
+        DebugLog.d { "update check confirmation rejected: code=${error.errorCode} ${error.details}" }
+        error.errorCode != RequestError.UNSUPPORTED_METHOD
     }
 
     private fun progressLabel(state: NuxState?, status: DeviceStatusResponse): String = when (state) {
@@ -302,5 +428,6 @@ class SetupOrchestrator(
         const val SKIP_RESEND_MS = 20_000L
         const val NO_INTERNET_GRACE_MS = 45_000L
         const val RESIGN_MS = 8_000L
+        const val SKIP_ATTEMPTS = 3
     }
 }

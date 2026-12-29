@@ -6,6 +6,7 @@ import com.myquest.protocol.ble.QuestGatt
 import com.myquest.protocol.ble.QuestTransportFactory
 import com.myquest.protocol.command.LockMethod
 import com.myquest.protocol.command.QuestCommand
+import com.myquest.protocol.command.SkipSetupType
 import com.myquest.protocol.crypto.QuestCrypto
 import com.myquest.protocol.proto.AdbPairingInfoResponse
 import com.myquest.protocol.proto.BoolResponse
@@ -22,6 +23,8 @@ import com.myquest.protocol.proto.OculusAccessTokenRequest
 import com.myquest.protocol.proto.SetBoolRequest
 import com.myquest.protocol.proto.SetDeveloperModeRequest
 import com.myquest.protocol.proto.SetSafetyWarningRequest
+import com.myquest.protocol.proto.SkipFirstTimeSetupRequest
+import com.myquest.protocol.proto.SkipFirstTimeSetupResponse
 import com.myquest.protocol.proto.WifiConnectionRequest
 import com.myquest.protocol.proto.WifiNetworkMessage
 import com.myquest.protocol.proto.WifiScanResponse
@@ -35,6 +38,8 @@ class QuestClient internal constructor(
 ) : SetupTarget {
 
     override val authenticated: Boolean get() = connection.lastHandshake.authenticated
+
+    override val generation: ProtocolGeneration get() = connection.lastHandshake.generation
 
     val serverCertificateHash: ByteArray? get() = connection.serverCertificate?.let { QuestCrypto.sha256(it) }
 
@@ -129,6 +134,25 @@ class QuestClient internal constructor(
         connection.command(QuestCommand.SkipAppsDownload)
     }
 
+    override suspend fun skipFirstTimeSetup(restart: Boolean) {
+        connection.command(
+            QuestCommand.SkipFirstTimeSetup,
+            SkipFirstTimeSetupRequest(type = SkipSetupType.DEFAULT, restart = restart).encode(),
+            responseBudgetMs = SKIP_SETUP_BUDGET_MS,
+        )
+    }
+
+    override suspend fun firstTimeSetupSkipResult(): Int? = SkipFirstTimeSetupResponse.decode(
+        connection.command(
+            QuestCommand.SkipFirstTimeSetup,
+            SkipFirstTimeSetupRequest(statusOnly = true).encode(),
+        ).orEmpty(),
+    ).status
+
+    suspend fun rebootDevice() {
+        connection.command(QuestCommand.RebootDevice)
+    }
+
     suspend fun wifiScan(): WifiScanResponse =
         WifiScanResponse.decode(connection.command(QuestCommand.WifiScan, responseBudgetMs = 60_000L).orEmpty())
 
@@ -174,6 +198,7 @@ class QuestClient internal constructor(
 
     companion object {
         private const val CONNECT_ATTEMPTS = 2
+        private const val SKIP_SETUP_BUDGET_MS = 30_000L
 
         suspend fun connect(
             context: Context,

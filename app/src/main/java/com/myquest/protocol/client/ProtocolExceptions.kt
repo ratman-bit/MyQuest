@@ -9,7 +9,11 @@ class QuestDisconnectedException(
 
 class QuestHandshakeException(message: String, cause: Throwable? = null) : QuestProtocolException(message, cause)
 
-class QuestAuthenticationException(message: String, val pinRejected: Boolean = false) : QuestProtocolException(message)
+class QuestAuthenticationException(
+    message: String,
+    val pinRejected: Boolean = false,
+    val lockedOnHeadset: Boolean = false,
+) : QuestProtocolException(message)
 
 class QuestSessionLostException(
     message: String = "The headset reset the secure session",
@@ -19,4 +23,5 @@ class QuestRequestException(
     val errorCode: Int?,
     val description: String?,
     val details: String?,
+    val detailCode: Int? = null,
 ) : QuestProtocolException(HeadsetErrors.describe(errorCode, details ?: description))

@@ -61,6 +61,9 @@ fun SetupScreen(viewModel: MainViewModel, screen: Screen.Setup) {
     var anonymousToken by remember { mutableStateOf(SetupOptions.DEFAULT_ANONYMOUS_TOKEN) }
     var anonymousUserId by remember { mutableStateOf(SetupOptions.DEFAULT_ANONYMOUS_USER_ID) }
     var blockSystemUpdate by remember { mutableStateOf(true) }
+    var restartWhenDone by remember { mutableStateOf(true) }
+    val modern = viewModel.modernFirmware
+    val paired = viewModel.headsetPaired
     var showNetworks by remember { mutableStateOf(false) }
     var showAdvanced by remember { mutableStateOf(false) }
     var confirmLeave by remember { mutableStateOf(false) }
@@ -77,8 +80,8 @@ fun SetupScreen(viewModel: MainViewModel, screen: Screen.Setup) {
 
     LaunchedEffect(screen.address) { viewModel.refreshWifi() }
     LaunchedEffect(screen.address, blockSystemUpdate) { viewModel.setHeadsetUpdatesBlocked(blockSystemUpdate) }
-    LaunchedEffect(headsetOnline) {
-        if (headsetOnline == false && viewModel.wifiNetworks.isEmpty()) viewModel.scanWifi()
+    LaunchedEffect(headsetOnline, paired) {
+        if (headsetOnline == false && viewModel.wifiNetworks.isEmpty() && (!modern || paired)) viewModel.scanWifi()
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -107,29 +110,52 @@ fun SetupScreen(viewModel: MainViewModel, screen: Screen.Setup) {
         ) {
             SectionCard(container = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)) {
                 Text("How this works", style = MaterialTheme.typography.titleLarge)
-                GuideLine("1", "Tap Start setup and keep the phone near the headset. This takes a few minutes.")
-                GuideLine("2", "When asked, pick a Wi-Fi network for the headset on this screen.")
-                GuideLine(
-                    "3",
-                    "The headset still shows its own welcome screens afterwards. Click through them with a controller; on older firmware the last one asks you to press the Meta button, which cannot be done from the phone.",
-                )
+                if (modern) {
+                    GuideLine("1", "Tap Start setup and keep the phone near the headset. This takes a few seconds.")
+                    GuideLine("2", "The phone pairs with the headset, gives it an account and switches off its welcome screens.")
+                    GuideLine("3", "The headset restarts and opens at its home screen. Wi-Fi is optional and can be set up afterwards.")
+                } else {
+                    GuideLine("1", "Tap Start setup and keep the phone near the headset. This takes a few minutes.")
+                    GuideLine("2", "When asked, pick a Wi-Fi network for the headset on this screen.")
+                    GuideLine(
+                        "3",
+                        "The headset still shows its own welcome screens afterwards. Click through them with a controller, or with the Remote in this app; its Meta button gets past the last screen.",
+                    )
+                }
             }
 
-            SectionCard {
-                Text("Firmware", style = MaterialTheme.typography.titleLarge)
-                OptionToggle("Keep the current firmware", blockSystemUpdate) { blockSystemUpdate = it }
-                SupportingText(
-                    when (viewModel.controls.otaEnabled) {
-                        false -> "System updates are off on the headset, so it stays on its current firmware."
-                        true -> "System updates are on. The headset will download an update once it is online."
-                        null -> "Checking the headset's update setting…"
-                    },
-                )
-                if (updateDownloading) {
+            if (modern) {
+                SectionCard {
+                    Text("When it is done", style = MaterialTheme.typography.titleLarge)
+                    OptionToggle("Restart the headset", restartWhenDone) { restartWhenDone = it }
                     SupportingText(
-                        "The headset has already started downloading an update ($updatePercent%). To stay on this firmware, factory reset it and start again.",
-                        color = MaterialTheme.colorScheme.error,
+                        if (restartWhenDone) {
+                            "The headset restarts about 10 seconds after setup and comes up at its home screen."
+                        } else {
+                            "The headset keeps showing its welcome screen until you restart it. Leave this off to set up Wi-Fi here first."
+                        },
                     )
+                    SupportingText(
+                        "This firmware does not let a phone turn system updates off, so the headset may update itself once it is online.",
+                    )
+                }
+            } else {
+                SectionCard {
+                    Text("Firmware", style = MaterialTheme.typography.titleLarge)
+                    OptionToggle("Keep the current firmware", blockSystemUpdate) { blockSystemUpdate = it }
+                    SupportingText(
+                        when (viewModel.controls.otaEnabled) {
+                            false -> "System updates are off on the headset, so it stays on its current firmware."
+                            true -> "System updates are on. The headset will download an update once it is online."
+                            null -> "Checking the headset's update setting…"
+                        },
+                    )
+                    if (updateDownloading) {
+                        SupportingText(
+                            "The headset has already started downloading an update ($updatePercent%). To stay on this firmware, factory reset it and start again.",
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
                 }
             }
 
@@ -160,18 +186,21 @@ fun SetupScreen(viewModel: MainViewModel, screen: Screen.Setup) {
                         }
                     }
                     false -> SupportingText(
-                        if (blockSystemUpdate) {
-                            "The headset is not on Wi-Fi yet. Pick a network below; system updates are switched off first."
-                        } else {
-                            "The headset is not on Wi-Fi yet. Pick a network below."
+                        when {
+                            modern && !paired ->
+                                "Optional. This headset only takes Wi-Fi from a paired phone, so networks appear here once setup has paired it."
+                            modern -> "Optional. Pick a network below to put the headset online."
+                            blockSystemUpdate ->
+                                "The headset is not on Wi-Fi yet. Pick a network below; system updates are switched off first."
+                            else -> "The headset is not on Wi-Fi yet. Pick a network below."
                         },
                     )
                     null -> SupportingText("Checking the headset's connection…")
                 }
             }
 
-            if (headsetOnline == false || showNetworks) {
-                WifiNetworksCard(viewModel, blockUpdatesFirst = blockSystemUpdate)
+            if ((headsetOnline == false || showNetworks) && (!modern || paired)) {
+                WifiNetworksCard(viewModel, blockUpdatesFirst = blockSystemUpdate && !modern)
             }
 
             SectionCard {
@@ -179,6 +208,9 @@ fun SetupScreen(viewModel: MainViewModel, screen: Screen.Setup) {
                     Text("Local account", style = MaterialTheme.typography.titleLarge)
                     SupportingText(
                         "MyQuest gives the headset a placeholder account, so its setup can finish without a Meta account. Nothing is sent to Meta by this phone.",
+                    )
+                    SupportingText(
+                        "The placeholder only exists on the headset. Once the headset is online, Meta's servers reject it and the headset may ask you to sign in.",
                     )
                     TextButton(onClick = { showAdvanced = !showAdvanced }) {
                         Text(if (showAdvanced) "Hide advanced" else "Advanced")
@@ -254,6 +286,7 @@ fun SetupScreen(viewModel: MainViewModel, screen: Screen.Setup) {
                                 anonymousToken = anonymousToken,
                                 anonymousUserId = anonymousUserId,
                                 blockSystemUpdate = blockSystemUpdate,
+                                restartWhenDone = restartWhenDone,
                             )
                             viewModel.runSetup(options)
                         }
@@ -272,7 +305,13 @@ fun SetupScreen(viewModel: MainViewModel, screen: Screen.Setup) {
                 SetupProgress(viewModel)
             }
 
-            if (viewModel.setupFinished != null && anonymous) {
+            if (viewModel.setupFinished == true && modern) {
+                Button(onClick = { viewModel.restartHeadset() }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Restart headset now")
+                }
+            }
+
+            if (viewModel.setupFinished != null && anonymous && !modern) {
                 SectionCard {
                     Text("Stuck on a pairing code?", style = MaterialTheme.typography.titleLarge)
                     SupportingText(
@@ -349,9 +388,11 @@ private fun SetupProgress(viewModel: MainViewModel) {
             }
         }
         when (viewModel.setupFinished) {
-            true -> {
+            true -> if (viewModel.modernFirmware) {
+                Text("Setup finished", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+            } else {
                 Text("Done on the phone side", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
-                SupportingText("Now put the headset on and finish its welcome screens with a controller.")
+                SupportingText("Now put the headset on and finish its welcome screens with a controller or the Remote.")
             }
             false -> Text("Setup is not finished yet", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.error)
             null -> Unit

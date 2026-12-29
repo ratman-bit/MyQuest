@@ -30,21 +30,24 @@ data class RequestErrorResponse(
     val errorCode: Int?,
     val details: String?,
     val description: String?,
+    val detailCode: Int? = null,
 ) {
     companion object {
         fun decode(data: ByteArray): RequestErrorResponse {
             var code: Int? = null
             var details: String? = null
             var description: String? = null
+            var detailCode: Int? = null
             decodeFields(data) { field, _, reader ->
                 when (field) {
                     1 -> { code = reader.readInt32(); true }
                     2 -> { details = reader.readString(); true }
                     3 -> { description = reader.readString(); true }
+                    5 -> { detailCode = reader.readInt32(); true }
                     else -> false
                 }
             }
-            return RequestErrorResponse(code, details, description)
+            return RequestErrorResponse(code, details, description, detailCode)
         }
     }
 }
@@ -164,6 +167,7 @@ data class BuildInfoResponse(
     val versionIncremental: String? = null,
     val versionRelease: String? = null,
     val securityPatch: String? = null,
+    val versionDisplayName: String? = null,
 ) {
     companion object {
         fun decode(data: ByteArray): BuildInfoResponse {
@@ -183,6 +187,7 @@ data class BuildInfoResponse(
             var versionIncremental: String? = null
             var versionRelease: String? = null
             var securityPatch: String? = null
+            var versionDisplayName: String? = null
             decodeFields(data) { field, _, reader ->
                 when (field) {
                     1 -> { board = reader.readString(); true }
@@ -201,12 +206,14 @@ data class BuildInfoResponse(
                     33 -> { versionIncremental = reader.readString(); true }
                     34 -> { versionRelease = reader.readString(); true }
                     35 -> { securityPatch = reader.readString(); true }
+                    37 -> { versionDisplayName = reader.readString(); true }
                     else -> false
                 }
             }
             return BuildInfoResponse(
                 board, brand, device, display, fingerprint, hardware, id, manufacturer,
                 model, product, serial, type, baseOsVersion, versionIncremental, versionRelease, securityPatch,
+                versionDisplayName,
             )
         }
     }

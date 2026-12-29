@@ -4,6 +4,11 @@
 
 # MyQuest
 
+> **Work in progress:** MyQuest is not finished yet — expect bugs and issues,
+> especially on untested headset models and firmware versions. If you run into
+> problems, please open an issue or a pull request (see
+> [Reporting issues and contributing](#reporting-issues-and-contributing)).
+
 MyQuest is an Android app that sets up and manages Meta Quest headsets over
 Bluetooth, without the Meta Horizon app and without a Meta account.
 
@@ -14,10 +19,15 @@ server, and the app has no analytics.
 
 **Setup**
 
-- Sets a factory-fresh headset up without a Meta account: pairs with it, gives
-  it a local placeholder account and drives its first-time setup forward.
-- Keeps the headset on the firmware it shipped with. System updates are
-  switched off, and confirmed off, before the headset is allowed onto Wi-Fi.
+- Sets a factory-fresh headset up without a Meta account: pairs with it and
+  gives it a local placeholder account.
+- Works out from the headset's own handshake which generation of firmware it
+  is talking to, and uses the setup steps that generation accepts.
+- Current firmware: switches the headset's welcome screens off and restarts
+  it, so it opens at its home screen. No Wi-Fi is needed for this.
+- Older firmware (around v59): drives the headset's first-time setup forward
+  and keeps it on the firmware it shipped with. System updates are switched
+  off, and confirmed off, before the headset is allowed onto Wi-Fi.
 - Connects the headset to Wi-Fi from the phone: scan, pick a network, type the
   password.
 - Shows every step as it happens and can be stopped and started again at any
@@ -32,8 +42,10 @@ server, and the app has no analytics.
   including the connect port that older firmware does not report.
 - Force USB ADB: turns USB debugging on through wireless debugging when the
   headset refuses the normal switch.
-- Block or allow system updates, turn crash reports to Meta on or off.
+- Block or allow system updates (older firmware only), turn crash reports to
+  Meta on or off.
 - Manage the headset's Wi-Fi networks, set a headset PIN, factory reset.
+- Restart the headset (current firmware only).
 
 **Remote control**
 
@@ -55,10 +67,15 @@ server, and the app has no analytics.
 
 ## What it cannot do
 
-- The headset still shows its own welcome screens after setup. You click
-  through those in the headset with a controller. On older firmware the last
-  screen asks for the Meta button on a controller; the remote's Meta button
-  presses it.
+- On older firmware the headset still shows its own welcome screens after
+  setup. You click through those with a controller or the remote; the last
+  screen asks for the Meta button, which the remote's Meta button presses.
+- Current firmware does not let a phone turn system updates off, so the
+  headset may update itself once it is online.
+- Current firmware only turns developer mode on for a signed-in, registered
+  developer account. Force USB ADB is the way around that.
+- The placeholder account only exists on the headset. Once the headset is
+  online, Meta's servers reject it and the headset may ask you to sign in.
 - The remote is not a tracked controller. It aims a pointer rather than a hand
   in 3D, so apps that need tracked controllers do not work with it.
 - A headset that was set up with another phone or app only accepts that
@@ -69,9 +86,11 @@ server, and the app has no analytics.
 
 ## Tested with
 
-Developed and tested on a Quest 2 running v59. MyQuest is written to work
-with Quest, Quest 2, Quest Pro, Quest 3 and Quest 3S, but other models and
-firmware versions have had far less testing. Reports are welcome.
+Developed and tested on a Quest 2 running v59. Support for current firmware
+was written against the Quest 2 v2.10 system software and has not been run on
+a headset yet. MyQuest is written to work with Quest, Quest 2, Quest Pro,
+Quest 3 and Quest 3S, but other models and firmware versions have had far
+less testing. Reports are welcome.
 
 ## Requirements
 
@@ -101,7 +120,19 @@ The debug APK is written to `app/build/outputs/apk/debug/`.
 
 ## Status
 
-Pre-release. Distributed as an APK only.
+**Work in progress — this app is not finished.** Expect bugs, rough edges and
+things that behave differently across headset models and firmware versions.
+
+### Reporting issues and contributing
+
+If something breaks, please open an issue on GitHub. You do not need a full
+bug report or logs to help — even a short note like *"X and Y fail when I do
+Z"* (plus your headset model and firmware version if you know them) is plenty
+for me to investigate and fix it.
+
+Pull requests with fixes or improvements are also very welcome.
+
+Distributed as an APK via GitHub Releases.
 
 ## Author
 

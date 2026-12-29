@@ -73,17 +73,19 @@ fun WifiScreen(viewModel: MainViewModel, screen: Screen.Wifi) {
                 }
                 status?.currentNetwork?.ssid?.let { InfoRow("Connected", it) }
                 status?.reachability?.let { InfoRow("Reachability", reachabilityLabel(it)) }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "Turn off system updates before connecting",
-                        style = MaterialTheme.typography.bodyLarge,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Switch(checked = blockUpdates, onCheckedChange = { blockUpdates = it })
+                if (!viewModel.modernFirmware) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "Turn off system updates before connecting",
+                            style = MaterialTheme.typography.bodyLarge,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Switch(checked = blockUpdates, onCheckedChange = { blockUpdates = it })
+                    }
                 }
             }
 
-            WifiNetworksCard(viewModel, blockUpdatesFirst = blockUpdates)
+            WifiNetworksCard(viewModel, blockUpdatesFirst = blockUpdates && !viewModel.modernFirmware)
 
             val stored = status?.storedNetworks.orEmpty()
             if (stored.isNotEmpty()) {

@@ -25,6 +25,7 @@ import androidx.compose.material.icons.rounded.Cable
 import androidx.compose.material.icons.rounded.DeveloperMode
 import androidx.compose.material.icons.rounded.Gamepad
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Usb
@@ -100,12 +101,20 @@ fun DeviceScreen(viewModel: MainViewModel, screen: Screen.Device) {
             SectionCard {
                 Text("Automatic setup", style = MaterialTheme.typography.titleLarge)
                 SupportingText(
-                    if (status?.nuxCompleted == true) {
-                        "This headset has already finished its first-time setup. You can still run setup again."
-                    } else {
-                        "Sets the headset up from this phone: pairs it, keeps its firmware, adds an account and connects it to Wi-Fi."
+                    when {
+                        status?.nuxCompleted == true ->
+                            "This headset has already finished its first-time setup. You can still run setup again."
+                        viewModel.modernFirmware ->
+                            "Sets the headset up from this phone: pairs it, adds an account and skips its welcome screens, so it opens straight at the home screen."
+                        else ->
+                            "Sets the headset up from this phone: pairs it, keeps its firmware, adds an account and connects it to Wi-Fi."
                     },
                 )
+                if (viewModel.modernFirmware && !viewModel.headsetPaired) {
+                    SupportingText(
+                        "This headset is not paired with this phone yet. Setup pairs it; Wi-Fi and most switches below only work after that.",
+                    )
+                }
                 Button(
                     onClick = { viewModel.navigate(Screen.Setup(screen.address, screen.name, SetupMode.AnonymousAutomatic)) },
                     modifier = Modifier.fillMaxWidth(),
@@ -141,7 +150,13 @@ fun DeviceScreen(viewModel: MainViewModel, screen: Screen.Device) {
                     onCheckedChange = viewModel::setDeveloperAccess,
                     icon = Icons.Rounded.DeveloperMode,
                 )
-                if (!controls.developerAccess && stage != null && !stage.pastUpdateCheck) {
+                if (viewModel.modernFirmware) {
+                    if (!controls.developerAccess) {
+                        SupportingText(
+                            "On this firmware the headset only accepts this switch while it is online, up to date and signed in to a registered developer account. Force USB ADB below does not need any of that.",
+                        )
+                    }
+                } else if (!controls.developerAccess && stage != null && !stage.pastUpdateCheck) {
                     SupportingText(
                         "The headset keeps this locked until its first-time setup has passed the update check. Run automatic setup first, or use Force USB ADB below.",
                     )
@@ -205,13 +220,17 @@ fun DeviceScreen(viewModel: MainViewModel, screen: Screen.Device) {
                 Text("System", style = MaterialTheme.typography.titleLarge)
                 SwitchRow(
                     title = "Block system updates",
-                    subtitle = when (controls.otaEnabled) {
-                        false -> "The headset stays on its current firmware"
-                        true -> "The headset downloads updates when it is online"
-                        null -> "Could not read this setting"
+                    subtitle = when {
+                        viewModel.modernFirmware && controls.otaEnabled == false ->
+                            "Updates are off. This firmware does not let a phone change that."
+                        viewModel.modernFirmware ->
+                            "This firmware does not let a phone turn updates off"
+                        controls.otaEnabled == false -> "The headset stays on its current firmware"
+                        controls.otaEnabled == true -> "The headset downloads updates when it is online"
+                        else -> "Could not read this setting"
                     },
                     checked = controls.otaEnabled == false,
-                    enabled = true,
+                    enabled = !viewModel.modernFirmware,
                     onCheckedChange = viewModel::setHeadsetUpdatesBlocked,
                     icon = Icons.Rounded.SystemUpdate,
                 )
@@ -271,6 +290,13 @@ fun DeviceScreen(viewModel: MainViewModel, screen: Screen.Device) {
                 viewModel.firmwareBuild?.let { InfoRow("Build", it) }
                 OutlinedButton(onClick = { viewModel.refreshControls() }, modifier = Modifier.fillMaxWidth()) {
                     Text("Refresh")
+                }
+                if (viewModel.modernFirmware && viewModel.headsetPaired) {
+                    OutlinedButton(onClick = { viewModel.restartHeadset() }, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Rounded.PowerSettingsNew, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Restart headset")
+                    }
                 }
                 OutlinedButton(
                     onClick = { showWipeDialog = true },
@@ -383,6 +409,7 @@ private fun DeviceHeader(viewModel: MainViewModel) {
             }
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (viewModel.modernFirmware) StatusChip("Paired", viewModel.headsetPaired)
             StatusChip("Wi-Fi", status?.wifiConnected == true)
             StatusChip("Setup done", status?.nuxCompleted == true)
             StatusChip("Developer mode", viewModel.controls.developerAccess)

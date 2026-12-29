@@ -5,6 +5,7 @@ import com.myquest.protocol.ble.QuestTransport
 import com.myquest.protocol.ble.QuestTransportFactory
 import com.myquest.protocol.command.MessageType
 import com.myquest.protocol.command.QuestCommand
+import com.myquest.protocol.command.RequestError
 import com.myquest.protocol.command.ResponseStatus
 import com.myquest.protocol.crypto.QuestCrypto
 import com.myquest.protocol.proto.AuthenticationRequest
@@ -28,10 +29,16 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
+enum class ProtocolGeneration {
+    Legacy,
+    Modern,
+}
+
 class HandshakeResult(
     val serverCertificate: ByteArray?,
     val authenticated: Boolean,
     val pinUnlocked: Boolean,
+    val generation: ProtocolGeneration = ProtocolGeneration.Legacy,
 )
 
 enum class LinkState {
@@ -107,6 +114,11 @@ class QuestConnection(
             exchange(QuestCommand.WriteDeviceKey, request, secure = true)
         }
         deviceKey = newKey
+        if (lastHandshake.generation == ProtocolGeneration.Modern) {
+            val result = HandshakeResult(serverCertificate, authenticated = true, lastHandshake.pinUnlocked, ProtocolGeneration.Modern)
+            lastHandshake = result
+            return@withLock result
+        }
         performHandshake()
     }
 
@@ -216,9 +228,10 @@ class QuestConnection(
         sessionKey = QuestCrypto.deriveSessionKey(serverPublicKey, keyPair.privateKey)
         secureChannel = true
         serverCertificate = response.serverCertificate ?: serverCertificate
+        val generation = if (response.provisionState != null) ProtocolGeneration.Modern else ProtocolGeneration.Legacy
 
         var pinUnlocked = false
-        if (parameters.pinUnlockRequired == true) {
+        if (parameters.pinUnlockRequired == true && generation == ProtocolGeneration.Legacy) {
             val unlockBytes = exchange(
                 QuestCommand.PinUnlock,
                 PinUnlockRequest(devicePin ?: "").encode(),
@@ -237,11 +250,19 @@ class QuestConnection(
             val key = deviceKey
                 ?: throw QuestAuthenticationException("This headset is already paired and needs its device key")
             val digest = QuestCrypto.hmacSha256(key, challenge)
-            exchange(QuestCommand.Authenticate, AuthenticationRequest(digest).encode(), secure = true)
+            try {
+                exchange(QuestCommand.Authenticate, AuthenticationRequest(digest).encode(), secure = true)
+            } catch (error: QuestRequestException) {
+                if (generation != ProtocolGeneration.Modern || error.errorCode != RequestError.USER_PIN_REQUIRED) throw error
+                throw QuestAuthenticationException(
+                    "The headset is locked. Put it on, unlock it with its PIN or pattern, then connect again.",
+                    lockedOnHeadset = true,
+                )
+            }
             authenticated = true
         }
 
-        val result = HandshakeResult(serverCertificate, authenticated, pinUnlocked)
+        val result = HandshakeResult(serverCertificate, authenticated, pinUnlocked, generation)
         lastHandshake = result
         return result
     }
@@ -283,7 +304,7 @@ class QuestConnection(
                 throw QuestSessionLostException()
             }
             val error = response.payload?.let { RequestErrorResponse.decode(it) }
-            throw QuestRequestException(error?.errorCode, error?.description, error?.details)
+            throw QuestRequestException(error?.errorCode, error?.description, error?.details, error?.detailCode)
         }
         if (response.echoedSequence != null && response.echoedSequence != currentSequence) {
             throw QuestProtocolException("Response sequence mismatch")
