@@ -136,7 +136,8 @@ Distributed as an APK via GitHub Releases.
 
 ## Author
 
-Made by [ratman-bit](https://github.com/ratman-bit).
+Made by [ratman-bit](https://github.com/ratman-bit). This app was also coded
+and assisted by generative AI.
 
 ## License
 
