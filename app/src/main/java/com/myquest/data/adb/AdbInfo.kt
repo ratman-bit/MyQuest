@@ -1,6 +1,7 @@
 package com.myquest.data.adb
 
 import com.myquest.protocol.proto.AdbPairingInfoResponse
+import kotlinx.coroutines.delay
 
 data class AdbPairingInstructions(
     val host: String,
@@ -25,4 +26,51 @@ data class AdbPairingInstructions(
             return base.withConnectPort(connectPort)
         }
     }
+}
+
+data class ResolvedAdbPairing(
+    val info: AdbPairingInfoResponse,
+    val fallbackConnectPort: Int? = null,
+) {
+    val preferredConnectPort: Int?
+        get() = info.connectPort?.takeIf { it > 0 } ?: fallbackConnectPort?.takeIf { it > 0 }
+}
+
+suspend fun resolveWirelessPairing(
+    readDetails: suspend () -> AdbPairingInfoResponse?,
+    startPairing: suspend () -> AdbPairingInfoResponse,
+    cachedConnectPort: Int? = null,
+    pairingPolls: Int = 15,
+    pairingPollDelayMs: Long = 1_000L,
+    connectPortPolls: Int = 4,
+    connectPortPollDelayMs: Long = 500L,
+    sleep: suspend (Long) -> Unit = ::delay,
+): ResolvedAdbPairing? {
+    val priorPort = readDetails()?.connectPort?.takeIf { it > 0 }
+    var info = startPairing()
+    var attempts = 0
+    while (!info.canPair && attempts < pairingPolls) {
+        sleep(pairingPollDelayMs)
+        info = readDetails() ?: info
+        attempts++
+    }
+    if (!info.canPair) return null
+    var portAttempts = 0
+    while ((info.connectPort ?: 0) <= 0 && portAttempts < connectPortPolls) {
+        sleep(connectPortPollDelayMs)
+        val updated = readDetails()
+        if (updated != null && updated.canPair) {
+            info = updated
+        } else if (updated != null && (updated.connectPort ?: 0) > 0) {
+            info = info.copy(connectPort = updated.connectPort)
+        }
+        portAttempts++
+    }
+    val freshPort = info.connectPort?.takeIf { it > 0 }
+    val fallbackPort = if (freshPort == null) {
+        priorPort ?: cachedConnectPort?.takeIf { it > 0 }
+    } else {
+        null
+    }
+    return ResolvedAdbPairing(info = info, fallbackConnectPort = fallbackPort)
 }

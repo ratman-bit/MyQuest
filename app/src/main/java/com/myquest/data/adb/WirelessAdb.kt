@@ -48,7 +48,14 @@ class WirelessAdb(private val context: Context) {
         override fun getDeviceName(): String = "MyQuest"
     }
 
-    suspend fun findConnectPort(host: String, pairingPort: Int): Int? = withContext(Dispatchers.IO) {
+    suspend fun findConnectPort(
+        host: String,
+        pairingPort: Int,
+        preferredPort: Int? = null,
+    ): Int? = withContext(Dispatchers.IO) {
+        if (preferredPort != null && preferredPort > 0 && preferredPort != pairingPort && speaksAdb(host, preferredPort)) {
+            return@withContext preferredPort
+        }
         var fallback: Int? = null
         var candidates = 0
         for (range in PORT_RANGES) {
@@ -69,6 +76,7 @@ class WirelessAdb(private val context: Context) {
         pairingPort: Int,
         pairingCode: String,
         knownConnectPort: Int?,
+        refreshConnectPort: (suspend () -> Int?)? = null,
         onProgress: suspend (String) -> Unit,
     ): AdbSession = withContext(Dispatchers.IO) {
         val (key, certificate) = identity()
@@ -82,8 +90,9 @@ class WirelessAdb(private val context: Context) {
             }
             if (!paired) throw IOException("The headset refused the pairing code. Try again.")
 
-            report(onProgress, "Finding the headset's debugging port")
-            val port = connect(manager, host, knownConnectPort, pairingPort)
+            val directPort = knownConnectPort?.takeIf { it > 0 && it != pairingPort }
+                ?: refreshConnectPort?.invoke()?.takeIf { it > 0 && it != pairingPort }
+            val port = connect(manager, host, directPort, pairingPort, onProgress)
                 ?: throw IOException("Paired, but could not find the headset's debugging port. Try again.")
             AdbSession(manager, host, port)
         } catch (error: Throwable) {
@@ -108,8 +117,11 @@ class WirelessAdb(private val context: Context) {
         pairingPort: Int,
         pairingCode: String,
         knownConnectPort: Int?,
+        refreshConnectPort: (suspend () -> Int?)? = null,
+        onConnectedPort: ((Int) -> Unit)? = null,
         onProgress: suspend (String) -> Unit,
-    ): Boolean = pairAndConnect(host, pairingPort, pairingCode, knownConnectPort, onProgress).use { session ->
+    ): Boolean = pairAndConnect(host, pairingPort, pairingCode, knownConnectPort, refreshConnectPort, onProgress).use { session ->
+        onConnectedPort?.invoke(session.port)
         withContext(Dispatchers.IO) {
             report(onProgress, "Turning on USB debugging")
             session.shell("settings put global adb_enabled 1")
@@ -121,12 +133,22 @@ class WirelessAdb(private val context: Context) {
         withContext(Dispatchers.Main) { onProgress(message) }
     }
 
-    private suspend fun connect(manager: Manager, host: String, knownPort: Int?, pairingPort: Int): Int? {
-        if (knownPort != null && knownPort > 0 && tryConnect(manager, host, knownPort)) return knownPort
+    private suspend fun connect(
+        manager: Manager,
+        host: String,
+        knownPort: Int?,
+        pairingPort: Int,
+        onProgress: suspend (String) -> Unit,
+    ): Int? {
+        if (knownPort != null && knownPort > 0) {
+            report(onProgress, "Connecting to the headset")
+            if (tryConnect(manager, host, knownPort)) return knownPort
+        }
+        report(onProgress, "Finding the headset's debugging port")
         for (range in PORT_RANGES) {
             for (chunk in range.chunked(SCAN_PARALLELISM)) {
                 for (port in openPorts(host, chunk)) {
-                    if (port != pairingPort && tryConnect(manager, host, port)) return port
+                    if (port != pairingPort && port != knownPort && tryConnect(manager, host, port)) return port
                 }
             }
         }

@@ -12,7 +12,9 @@ import com.myquest.data.SerialMatcher
 import com.myquest.data.SettingsStore
 import com.myquest.data.adb.AdbSession
 import com.myquest.data.adb.AdbPairingInstructions
+import com.myquest.data.adb.ResolvedAdbPairing
 import com.myquest.data.adb.WirelessAdb
+import com.myquest.data.adb.resolveWirelessPairing
 import com.myquest.data.db.PairedHeadset
 import com.myquest.data.remote.HeadsetDiagnostics
 import com.myquest.data.remote.HeadsetRemote
@@ -26,7 +28,6 @@ import com.myquest.protocol.client.QuestRequestException
 import com.myquest.protocol.command.RequestError
 import com.myquest.protocol.command.WifiAuth
 import com.myquest.protocol.profile.QuestModel
-import com.myquest.protocol.proto.AdbPairingInfoResponse
 import com.myquest.protocol.proto.DevicePinStatusResponse
 import com.myquest.protocol.proto.DeviceStatusResponse
 import com.myquest.protocol.proto.WifiConnectionRequest
@@ -197,6 +198,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var updateBlockRequested = false
     private var remoteJob: Job? = null
     private var remoteEndpoint: RemoteEndpoint? = null
+    private var lastAdbConnectPort: Pair<String, Int>? = null
 
     init {
         viewModelScope.launch {
@@ -517,18 +519,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return actual == enabled
     }
 
-    private suspend fun startWirelessPairing(client: QuestClient): AdbPairingInfoResponse? {
+    private fun rememberConnectPort(port: Int?) {
+        val address = connectedAddress ?: return
+        if (port != null && port > 0) {
+            lastAdbConnectPort = address to port
+        }
+    }
+
+    private suspend fun startWirelessPairing(client: QuestClient): ResolvedAdbPairing? {
         if (!modernFirmware && controls.adbEnabled != true) {
             read { client.setAdbEnabled(true) }
         }
-        var info = client.startWirelessPairing()
-        var attempts = 0
-        while (!info.canPair && attempts < PAIRING_POLLS) {
-            delay(1_000L)
-            info = read { client.wirelessPairingDetails() } ?: info
-            attempts++
-        }
-        return info.takeIf { it.canPair }
+        val cachedPort = lastAdbConnectPort?.takeIf { it.first == connectedAddress }?.second
+        val resolved = resolveWirelessPairing(
+            readDetails = { read { client.wirelessPairingDetails() } },
+            startPairing = { client.startWirelessPairing() },
+            cachedConnectPort = cachedPort,
+            pairingPolls = PAIRING_POLLS,
+        )
+        rememberConnectPort(resolved?.info?.connectPort)
+        return resolved
     }
 
     fun loadAdbPairing() {
@@ -539,8 +549,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         adbPortNote = null
         viewModelScope.launch {
             try {
-                val instructions = startWirelessPairing(client)?.let { AdbPairingInstructions.from(it) }
-                if (instructions == null) {
+                val resolved = startWirelessPairing(client)
+                val instructions = resolved?.let { AdbPairingInstructions.from(it.info) }
+                if (resolved == null || instructions == null) {
                     snackbar = WIRELESS_DEBUGGING_FAILED
                     return@launch
                 }
@@ -548,10 +559,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (instructions.connectCommand == null) {
                     adbPortSearching = true
                     val port = withTimeoutOrNull(PORT_SEARCH_TIMEOUT_MS) {
-                        wirelessAdb.findConnectPort(instructions.host, instructions.pairingPort)
+                        wirelessAdb.findConnectPort(
+                            instructions.host,
+                            instructions.pairingPort,
+                            preferredPort = resolved.fallbackConnectPort,
+                        )
                     }
                     if (adbPairing === instructions) {
                         if (port != null) {
+                            rememberConnectPort(port)
                             adbPairing = instructions.withConnectPort(port)
                         } else {
                             adbPortNote = "Could not find the connect port. This phone has to be on the same Wi-Fi network as the headset."
@@ -576,16 +592,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         forceUsbMessage = "Starting wireless debugging on the headset"
         viewModelScope.launch {
             try {
-                val info = startWirelessPairing(client)
+                val resolved = startWirelessPairing(client)
+                val info = resolved?.info
                 val host = info?.host
                 val port = info?.pairingPort
                 val code = info?.pairingCode
-                if (info == null || host == null || port == null || code == null) {
+                if (resolved == null || info == null || host == null || port == null || code == null) {
                     forceUsbMessage = WIRELESS_DEBUGGING_FAILED
                     return@launch
                 }
                 val enabled = withTimeoutOrNull(FORCE_USB_TIMEOUT_MS) {
-                    wirelessAdb.enableUsbDebugging(host, port, code, info.connectPort) { forceUsbMessage = it }
+                    wirelessAdb.enableUsbDebugging(
+                        host = host,
+                        pairingPort = port,
+                        pairingCode = code,
+                        knownConnectPort = resolved.preferredConnectPort,
+                        refreshConnectPort = { read { client.wirelessPairingDetails() }?.connectPort?.takeIf { it > 0 } },
+                        onConnectedPort = { rememberConnectPort(it) },
+                    ) { forceUsbMessage = it }
                 }
                 forceUsbMessage = when (enabled) {
                     true -> "USB debugging is on. Plug the headset into a computer."
@@ -646,12 +670,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         val client = controller.client ?: throw IOException("Connect to the headset over Bluetooth first.")
         remoteStage = "Starting wireless debugging on the headset"
-        val info = startWirelessPairing(client)
+        val resolved = startWirelessPairing(client)
+        val info = resolved?.info
         val host = info?.host
         val port = info?.pairingPort
         val code = info?.pairingCode
-        if (info == null || host == null || port == null || code == null) throw IOException(WIRELESS_DEBUGGING_FAILED)
-        return wirelessAdb.pairAndConnect(host, port, code, info.connectPort) { remoteStage = it }
+        if (resolved == null || info == null || host == null || port == null || code == null) throw IOException(WIRELESS_DEBUGGING_FAILED)
+        return wirelessAdb.pairAndConnect(
+            host = host,
+            pairingPort = port,
+            pairingCode = code,
+            knownConnectPort = resolved.preferredConnectPort,
+            refreshConnectPort = { read { client.wirelessPairingDetails() }?.connectPort?.takeIf { it > 0 } },
+        ) { remoteStage = it }.also { rememberConnectPort(it.port) }
     }
 
     private fun onRemoteClosed(closed: HeadsetRemote) {
@@ -983,6 +1014,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun disconnect() {
         stopRemote()
         remoteEndpoint = null
+        lastAdbConnectPort = null
         clearSetup()
         refreshJob?.cancel()
         refreshJob = null
